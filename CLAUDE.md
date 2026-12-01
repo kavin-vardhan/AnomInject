@@ -11,7 +11,7 @@ and is the single source of truth for the project.
 
 ## Current status — keep this current; it is the cold-start "you are here"
 
-> **2026-12-01 (after O-003F on Bates) — NATURAL PRE-LOCKED `lod_popping` + SVE VIEWPORT LOCK + `DefaultCaptureOutputDir` + `missing_object` AUTO-POOL REMOVAL + UE 5.3 `UpdateCachedLODBias` COMPAT. `cl /Zs` (13/13 UNITS + 10/10 STANDALONE HEADERS), 23/23 PURE C++ SELFTESTS, ALL PYTHON SUITES + R4 PAIRING + LEVER AUDIT + PREPUSH SCAN GREEN. NO UBT LINK BUILD YET (E: 33.4 GiB, C: 3.2 GiB, RAM 2.3 GiB BELOW FLOORS). NOT PUSHED.**
+> **2026-12-01 (after O-003F on Bates) — NATURAL PRE-LOCKED `lod_popping` + SVE VIEWPORT LOCK + `DefaultCaptureOutputDir` + `missing_object` AUTO-POOL REMOVAL + UE 5.3 `UpdateCachedLODBias` COMPAT. EDITOR-COMPILED & LINKED (`StackOBotEditor` 0 ERRORS / 0 WARNINGS, 14/14 ACTIONS), BINARY LEVER AUDIT 62/62 PASS, 10/10 STANDALONE HEADERS, 23/23 PURE C++ SELFTESTS, ALL PYTHON SUITES + R4 PAIRING + PREPUSH SCAN GREEN. PUSHED. NO GAME BUILD / COOK / ENGINE LEG YET.**
 > - **`integ/m56-m58` (`f46c23e`, merged into `feat/m57-lod-spatial-trigger`):**
 >   - `9aa5228`: `AnomalySveViewFilter` locks `FAnomalySceneViewExtension` and `FAnomalyMaskSceneViewExtension` to the capturing world's `FSceneInterface*` and `FRenderTarget*` (F14 black `1316x616` PIE frames; **G593**; `sve_view_filter_selftest` 21/0).
 >   - `0b6b306`: `[AnomalyInjector] DefaultCaptureOutputDir` / `IAI.Capture.DefaultOutputDir` (default empty = `<ProjectSaved>/AnomalyCaptures`; office hosts can set `F:\Captures` in `DefaultGame.ini`).
