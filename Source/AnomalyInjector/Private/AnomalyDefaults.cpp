@@ -2218,3 +2218,102 @@ static FAutoConsoleCommand GBlinkTerrainCeilingCmd(
 	TEXT("which beats the compiled default 25 (equal to the census default, so nothing changes until it is raised). Range ")
 	TEXT("[0..100], refused not clamped. Shown on the run's TERRAIN RULES line. Usage: IAI.Blink.TerrainCeilingPct <pct|default>"),
 	FConsoleCommandWithArgsDelegate::CreateStatic(&HandleBlinkTerrainCeiling));
+
+namespace
+{
+	bool GDefaultCaptureOutputDirOverrideSet = false;
+	FString GDefaultCaptureOutputDirOverride;
+
+	FString CleanOutputDirValue(const FString& In)
+	{
+		FString Out = In;
+		Out.TrimStartAndEndInline();
+		Out.TrimQuotesInline();
+		Out.TrimStartAndEndInline();
+		return Out;
+	}
+
+	FString ResolveDefaultCaptureOutputDir(const TCHAR*& OutSource)
+	{
+		if (GDefaultCaptureOutputDirOverrideSet)
+		{
+			OutSource = TEXT("console");
+			return GDefaultCaptureOutputDirOverride;
+		}
+		FString FromIni;
+		if (GConfig && GConfig->GetString(TEXT("AnomalyInjector"), TEXT("DefaultCaptureOutputDir"), FromIni, GGameIni))
+		{
+			const FString Cleaned = CleanOutputDirValue(FromIni);
+			if (!Cleaned.IsEmpty())
+			{
+				OutSource = TEXT("ini");
+				return Cleaned;
+			}
+		}
+		OutSource = TEXT("compiled");
+		return FString();
+	}
+
+	void HandleDefaultCaptureOutputDir(const TArray<FString>& Args)
+	{
+		if (Args.Num() < 1)
+		{
+			UE_LOG(LogAnomaly, Log, TEXT("IAI.Capture.DefaultOutputDir: EFFECTIVE READ-BACK = %s. Usage: IAI.Capture.DefaultOutputDir <dir|default>"),
+				*AnomalyDefaults::DescribeDefaultCaptureOutputDir());
+			return;
+		}
+		if (Args[0].Equals(TEXT("default"), ESearchCase::IgnoreCase))
+		{
+			AnomalyDefaults::ClearDefaultCaptureOutputDirOverride();
+		}
+		else
+		{
+			const FString Joined = FString::Join(Args, TEXT(" "));
+			AnomalyDefaults::SetDefaultCaptureOutputDirOverride(Joined);
+		}
+		UE_LOG(LogAnomaly, Log, TEXT("IAI.Capture.DefaultOutputDir: EFFECTIVE READ-BACK = %s."),
+			*AnomalyDefaults::DescribeDefaultCaptureOutputDir());
+	}
+}
+
+namespace AnomalyDefaults
+{
+	const TCHAR* DefaultCaptureOutputDirKey()
+	{
+		return TEXT("DefaultCaptureOutputDir");
+	}
+
+	FString GetDefaultCaptureOutputDir()
+	{
+		const TCHAR* Source = TEXT("compiled");
+		return ResolveDefaultCaptureOutputDir(Source);
+	}
+
+	FString DescribeDefaultCaptureOutputDir()
+	{
+		const TCHAR* Source = TEXT("compiled");
+		const FString Dir = ResolveDefaultCaptureOutputDir(Source);
+		return Dir.IsEmpty()
+			? FString::Printf(TEXT("<ProjectSaved>/AnomalyCaptures(%s)"), Source)
+			: FString::Printf(TEXT("%s(%s)"), *Dir, Source);
+	}
+
+	void SetDefaultCaptureOutputDirOverride(const FString& Dir)
+	{
+		GDefaultCaptureOutputDirOverride = CleanOutputDirValue(Dir);
+		GDefaultCaptureOutputDirOverrideSet = !GDefaultCaptureOutputDirOverride.IsEmpty();
+	}
+
+	void ClearDefaultCaptureOutputDirOverride()
+	{
+		GDefaultCaptureOutputDirOverride.Reset();
+		GDefaultCaptureOutputDirOverrideSet = false;
+	}
+}
+
+static FAutoConsoleCommand GDefaultCaptureOutputDirCmd(
+	TEXT("IAI.Capture.DefaultOutputDir"),
+	TEXT("Set the default base folder used by IAI.Capture.Start when its outDir argument is empty. PRECEDENCE: explicit outDir argument ")
+	TEXT("beats console IAI.Capture.DefaultOutputDir, which beats DefaultGame.ini [AnomalyInjector] DefaultCaptureOutputDir, which beats ")
+	TEXT("the compiled default <ProjectSaved>/AnomalyCaptures. Usage: IAI.Capture.DefaultOutputDir <dir|default>"),
+	FConsoleCommandWithArgsDelegate::CreateStatic(&HandleDefaultCaptureOutputDir));

@@ -150,4 +150,9 @@ namespace AnomalyDefaults
 	ANOMALYINJECTOR_API FString DescribeBlinkTerrainCeiling();
 	ANOMALYINJECTOR_API bool SetBlinkTerrainCeilingOverride(float Pct);
 	ANOMALYINJECTOR_API void ClearBlinkTerrainCeilingOverride();
+	ANOMALYINJECTOR_API const TCHAR* DefaultCaptureOutputDirKey();
+	ANOMALYINJECTOR_API FString GetDefaultCaptureOutputDir();
+	ANOMALYINJECTOR_API FString DescribeDefaultCaptureOutputDir();
+	ANOMALYINJECTOR_API void SetDefaultCaptureOutputDirOverride(const FString& Dir);
+	ANOMALYINJECTOR_API void ClearDefaultCaptureOutputDirOverride();
 }

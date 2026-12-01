@@ -3671,9 +3671,15 @@ void UAnomalyCaptureSubsystem::StartRun(const FString& BaseDir, bool bPng, int32
 	}
 	EffectiveOutputHeight = FMath::Max(0, EffectiveOutputHeight);
 
-	const FString Base = CleanBaseDir.IsEmpty()
-		? FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("AnomalyCaptures"))
-		: CleanBaseDir;
+	const FString ConfiguredBase = CleanBaseDir.IsEmpty() ? AnomalyDefaults::GetDefaultCaptureOutputDir() : FString();
+	const FString Base = !CleanBaseDir.IsEmpty()
+		? CleanBaseDir
+		: (!ConfiguredBase.IsEmpty() ? ConfiguredBase : FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("AnomalyCaptures")));
+	UE_LOG(LogAnomalyCapture, Log,
+		TEXT("Capture: output base dir = '%s' (source=%s; default=%s)."),
+		*Base,
+		!CleanBaseDir.IsEmpty() ? TEXT("argument") : (!ConfiguredBase.IsEmpty() ? TEXT("default_setting") : TEXT("project_saved")),
+		*AnomalyDefaults::DescribeDefaultCaptureOutputDir());
 	const FString Stamp = FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S"));
 	const FString BaseId = FString::Printf(TEXT("session_%s"), *Stamp);
 	SessionId = BaseId;
