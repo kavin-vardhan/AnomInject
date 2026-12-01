@@ -10405,3 +10405,11 @@ sensitive with no one asking for it.
 the message before the call that sets `Ahead`, so a failing line printed -1 or the previous case's value while the real
 value was different.
 **Rule:** when a failure message quotes an out-parameter, compute the result in a statement of its own first.
+
+## G593 — Global SceneViewExtensions in PIE can steal frames from a non-game Editor viewport (2026-12-01)
+`FAnomalySceneViewExtension` and `FAnomalyMaskSceneViewExtension` were registered globally without binding to the capturing
+world's `FSceneInterface*` and `FRenderTarget*`. In PIE (observed on Bates O-003F F14: 6 black `1316x616` frames inside a
+`1911x800` capture), a secondary Editor viewport rendering on the same frame could match `IsActiveThisFrame_Internal`,
+consume a capture request, or look up the PIE frame's `AnomalySveKeyRing` entry by `FrameNumber`.
+**Rule:** pass `World->Scene` and `static_cast<const FRenderTarget*>(GV->Viewport)` to both SVE capturers at run start and
+filter `IsActiveThisFrame_Internal`, `BeginRenderViewFamily`, and the render-thread post-process pass (`AnomalySveViewFilter`).

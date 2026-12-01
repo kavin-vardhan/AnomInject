@@ -11,6 +11,21 @@ and is the single source of truth for the project.
 
 ## Current status — keep this current; it is the cold-start "you are here"
 
+> **2026-12-01 (after O-003F on Bates) — NATURAL PRE-LOCKED `lod_popping` + SVE VIEWPORT LOCK + `DefaultCaptureOutputDir` + `missing_object` AUTO-POOL REMOVAL + UE 5.3 `UpdateCachedLODBias` COMPAT. `cl /Zs` (13/13 UNITS + 10/10 STANDALONE HEADERS), 23/23 PURE C++ SELFTESTS, ALL PYTHON SUITES + R4 PAIRING + LEVER AUDIT + PREPUSH SCAN GREEN. NO UBT LINK BUILD YET (E: 33.4 GiB, C: 3.2 GiB, RAM 2.3 GiB BELOW FLOORS). NOT PUSHED.**
+> - **`integ/m56-m58` (`f46c23e`, merged into `feat/m57-lod-spatial-trigger`):**
+>   - `9aa5228`: `AnomalySveViewFilter` locks `FAnomalySceneViewExtension` and `FAnomalyMaskSceneViewExtension` to the capturing world's `FSceneInterface*` and `FRenderTarget*` (F14 black `1316x616` PIE frames; **G593**; `sve_view_filter_selftest` 21/0).
+>   - `0b6b306`: `[AnomalyInjector] DefaultCaptureOutputDir` / `IAI.Capture.DefaultOutputDir` (default empty = `<ProjectSaved>/AnomalyCaptures`; office hosts can set `F:\Captures` in `DefaultGame.ini`).
+>   - `a4e86ec`: `missing_object` removed from `GAutoPool` (`NumPoolKeys = 8`; dropped for every game in automatic captures; still registered for manual/bench tests).
+>   - `f46c23e`: `AnomalyEngineCompat::UpdateTextureCachedLODBias` silences the 6 UE 5.3 `C4996` warnings in `Anomaly_StuckLowMip.cpp` (4) and `TexCorruptBench.cpp` (2) while keeping 5.1 behaviour intact.
+> - **`feat/m57-lod-spatial-trigger` (`73a0fb3` code + this docs commit):**
+>   - Natural gameplay pre-locked LOD popping (`AnomalyLodPreLockRule.h`, `lod_prelock_selftest` 87/0): background pool silently pre-locks spatially spaced large high-contrast static meshes to their coarsest LOD while off-screen/occluded, already at coarsest, far away (`>= 22 m`, `< 2%` box), or at capture start (`>= 8 m`, before frame 0) — zero visible high-to-low drop on screen.
+>   - As the player moves normally (walks or turns), pre-locked objects entering close visible view (`3–24 m`, renderer-drawn, `>= 8 deg` FOV inset, engine finer `>= 2x` tris, census `0.4–25%` up to 90 frames old) promote back-to-back (per-frame retry when idle), hold `18` visibly drawn frames (`>= 500 px` mask; `MarkLodUnseen` demotes `< 500 px` or unmeasured frames to `lod_subvisible`), then pop to **finest allowed LOD** (`MinLod`) and stay forced until off-screen or engine matches (post-pop hold, zero second snap). All pre-locked/post-pop meshes restore cleanly on run end/teardown.
+>   - Deferred-onset `m26` mask arm budget widened `4 -> 48`; census poll radius widened to `40 m` while natural LOD mode runs (restored at run end); all tuning knobs exposed in `[AnomalyInjector]` ini and `IAI.Anomaly.*` console commands (`LodNaturalMode`, `LodHoldFrames`, `LodMinDistCm`, `LodMaxDistCm`, `LodPreLockDistCm`, `LodPreLockMaxDistCm`, `LodCooldownFrames`, `LodMinRadiusCm`, `LodTriangleRatio`, `LodMaxBoxPct`, `LodMinCensusPct`, `LodCensusMaxAge`, `LodCensusReachCm`, `LodLabelMinPx`, `LodAllowVisibleDrop` default 0).
+>   - `73a0fb3`: pixel feedback mailbox keyed by `Fire.StartFrame` (R4 frozen-geometry compliant; `r4_pairing_gate.py` PASS).
+> - Next free gotcha **G594**. Checkout on `feat/m57-lod-spatial-trigger`.
+
+> ---
+
 > **096-07, 2026-11-24 - THE SIX O-002 DECISIONS ARE IN CODE (RULING 096-06 ADDENDUM) AND OFFICE BRIEF O-003 IS WRITTEN.
 > EDITOR-COMPILED (STRICT + NORMAL, BOTH TIPS), PURE TESTS GREEN. NO GAME BUILD, NO LEG, NO COOK, NO CODEX.**
 > - **integ** (merged into m57):

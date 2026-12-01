@@ -1586,6 +1586,16 @@ What each row leaves open, stated rather than implied:
     (**5** degrees per second, allowed 1 to 180), `IAI.Anomaly.LodHoldCap` / `LodPoppingHoldCapFrames` (150),
     `IAI.Anomaly.LodEntryFrames` / `LodPoppingEntryFrames` (**30**, allowed 1 to 90), `IAI.Anomaly.LodDownPop` /
     `LodPoppingDownPop` (**0**, experimental, see above). The 7 % minimum is the existing `IAI.Anomaly.LodMinCoverage` / `LodPoppingMinCoveragePct`.
+    In **natural gameplay mode** (`IAI.Anomaly.LodNaturalMode` / `LodPoppingNaturalMode`, default **1** = ON), large
+    high-contrast static meshes are silently pre-locked to their coarsest LOD while off-screen, occluded, already at
+    coarsest, far away (`IAI.Anomaly.LodPreLockDistCm`, default 2200 cm), or at capture start (`>= 800 cm`, before frame 0),
+    then promote as the player moves into view (`IAI.Anomaly.LodMinDistCm`..`LodMaxDistCm`, 300–2400 cm), hold
+    `IAI.Anomaly.LodHoldFrames` (18) visibly drawn frames (`>= IAI.Anomaly.LodLabelMinPx`, default 500 px), pop to the
+    finest allowed LOD (`MinLod`), and stay at finest until off-screen or matched by the engine. Additional settings:
+    `LodCooldownFrames` (150), `LodMinRadiusCm` (150), `LodTriangleRatio` (4), `LodMaxBoxPct` (60), `LodMinCensusPct` (0.4),
+    `LodCensusMaxAge` (90), `LodCensusReachCm` (4000), `LodAllowVisibleDrop` (0).
+    For default capture folder configuration, set `[AnomalyInjector] DefaultCaptureOutputDir` in `DefaultGame.ini` or
+    `IAI.Capture.DefaultOutputDir <dir|default>` (explicit `IAI.Capture.Start` folder argument still takes precedence).
     New keys are listed in §8.5b.
   - **The office check kit cannot judge these events** (§3): it prints `not judgeable (spatial lod)` with the reason.
   - **Not yet proven on the bench:** the m57 gates have not run (as of this build).
