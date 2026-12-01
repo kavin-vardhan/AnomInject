@@ -36,7 +36,6 @@ namespace
 {
 	const FName GAutoPool[] =
 	{
-		FName(TEXT("missing_object")),
 		FName(TEXT("blinking")),
 		FName(TEXT("missing_texture")),
 		FName(TEXT("corrupted_texture")),
@@ -117,7 +116,6 @@ void UAnomalyAutoInjectorSubsystem::Initialize(FSubsystemCollectionBase& Collect
 	KeyPool[5] = EKeys::Six;
 	KeyPool[6] = EKeys::Seven;
 	KeyPool[7] = EKeys::Eight;
-	KeyPool[8] = EKeys::Nine;
 	KeyRun     = EKeys::J;
 	KeyReseed  = EKeys::K;
 
@@ -1065,13 +1063,12 @@ bool UAnomalyAutoInjectorSubsystem::SetKeyBinding(FName Action, FKey Key)
 	else if (Action == FName(TEXT("pool6")))  { KeyPool[5] = Key; }
 	else if (Action == FName(TEXT("pool7")))  { KeyPool[6] = Key; }
 	else if (Action == FName(TEXT("pool8")))  { KeyPool[7] = Key; }
-	else if (Action == FName(TEXT("pool9")))  { KeyPool[8] = Key; }
 	else if (Action == FName(TEXT("run")))    { KeyRun = Key; }
 	else if (Action == FName(TEXT("reseed"))) { KeyReseed = Key; }
 	else
 	{
 		UE_LOG(LogAnomaly, Warning,
-			TEXT("IAI.Auto.Bind: unknown action '%s' (use pool1/pool2/pool3/pool4/pool5/pool6/pool7/pool8/pool9/run/reseed)."), *Action.ToString());
+			TEXT("IAI.Auto.Bind: unknown action '%s' (use pool1/pool2/pool3/pool4/pool5/pool6/pool7/pool8/run/reseed)."), *Action.ToString());
 		return false;
 	}
 
