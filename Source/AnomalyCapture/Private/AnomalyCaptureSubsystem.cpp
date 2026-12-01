@@ -5213,7 +5213,7 @@ void UAnomalyCaptureSubsystem::ProcessCompletedFrames()
 				{
 					const int32 Px = Snap->TargetPixels.IsValidIndex(i)
 						? Snap->TargetPixels[i] : AnomalyLabel::GTargetPixelsUnmeasured;
-					AnomalyLodTrigger::NoteHeldFramePixels(Snap->Fires[i].TargetActor.Get(), Px, bCentreInView);
+					AnomalyLodTrigger::NoteHeldFramePixels(Snap->Fires[i].StartFrame, Px, bCentreInView);
 				}
 			}
 			if (bTargetMaskEffective)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UObject/WeakObjectPtr.h"
 #include "AnomalyLod.h"
 #include "AnomalyLodTriggerRule.h"
 #include "AnomalyLodPreLockRule.h"
@@ -102,9 +103,9 @@ namespace AnomalyLodTrigger
 
 	ANOMALYINJECTOR_API void BlacklistHidden(const UStaticMeshComponent* Mesh);
 
-	ANOMALYINJECTOR_API void NoteHeldFramePixels(const AActor* Actor, int32 MeasuredPx, bool bBoundsCentreInView);
+	ANOMALYINJECTOR_API void NoteHeldFramePixels(uint64 FireStartFrame, int32 MeasuredPx, bool bBoundsCentreInView);
 
-	ANOMALYINJECTOR_API void ConsumeHeldFramePixels(const AActor* Actor, TArray<FHeldPixelSample>& OutSamples);
+	ANOMALYINJECTOR_API void ConsumeHeldFramePixels(uint64 FireStartFrame, TArray<FHeldPixelSample>& OutSamples);
 
 	ANOMALYINJECTOR_API void RecordViewSample(UWorld* World);
 

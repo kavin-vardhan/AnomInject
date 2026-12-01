@@ -87,7 +87,7 @@ namespace
 		TArray<FPostPopEntry> PostPopHolds;
 		TMap<FObjectKey, uint64> CooldownFrameByMesh;
 		TSet<FObjectKey> HiddenBlacklist;
-		TMap<FObjectKey, TArray<AnomalyLodTrigger::FHeldPixelSample>> HeldPixelsByActor;
+		TMap<uint64, TArray<AnomalyLodTrigger::FHeldPixelSample>> HeldPixelsByFire;
 	};
 
 	AnomalyLodTrigger::ECaptureRenderRecord GRenderRecord = AnomalyLodTrigger::ECaptureRenderRecord::Unknown;
@@ -994,33 +994,32 @@ void AnomalyLodTrigger::BlacklistHidden(const UStaticMeshComponent* Mesh)
 	}
 }
 
-void AnomalyLodTrigger::NoteHeldFramePixels(const AActor* Actor, int32 MeasuredPx, bool bBoundsCentreInView)
+void AnomalyLodTrigger::NoteHeldFramePixels(uint64 FireStartFrame, int32 MeasuredPx, bool bBoundsCentreInView)
 {
 	FNaturalSession& NS = Natural();
-	if (!NS.bActive || !Actor)
+	if (!NS.bActive || FireStartFrame == 0)
 	{
 		return;
 	}
-	TArray<FHeldPixelSample>& Queue = NS.HeldPixelsByActor.FindOrAdd(FObjectKey(Actor));
+	TArray<FHeldPixelSample>& Queue = NS.HeldPixelsByFire.FindOrAdd(FireStartFrame);
 	if (Queue.Num() < 256)
 	{
 		Queue.Add({ MeasuredPx, bBoundsCentreInView });
 	}
 }
 
-void AnomalyLodTrigger::ConsumeHeldFramePixels(const AActor* Actor, TArray<FHeldPixelSample>& OutSamples)
+void AnomalyLodTrigger::ConsumeHeldFramePixels(uint64 FireStartFrame, TArray<FHeldPixelSample>& OutSamples)
 {
 	OutSamples.Reset();
 	FNaturalSession& NS = Natural();
-	if (!NS.bActive || !Actor)
+	if (!NS.bActive || FireStartFrame == 0)
 	{
 		return;
 	}
-	const FObjectKey Key(Actor);
-	if (TArray<FHeldPixelSample>* Found = NS.HeldPixelsByActor.Find(Key))
+	if (TArray<FHeldPixelSample>* Found = NS.HeldPixelsByFire.Find(FireStartFrame))
 	{
 		OutSamples = MoveTemp(*Found);
-		NS.HeldPixelsByActor.Remove(Key);
+		NS.HeldPixelsByFire.Remove(FireStartFrame);
 	}
 }
 

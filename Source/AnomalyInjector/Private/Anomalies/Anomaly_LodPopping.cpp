@@ -781,7 +781,7 @@ void FAnomaly_LodPopping::Tick(float DeltaSeconds)
 			if (NaturalState.bHeld)
 			{
 				TArray<AnomalyLodTrigger::FHeldPixelSample> Samples;
-				AnomalyLodTrigger::ConsumeHeldFramePixels(Mesh->GetOwner(), Samples);
+				AnomalyLodTrigger::ConsumeHeldFramePixels(AppliedFrame, Samples);
 				for (const AnomalyLodTrigger::FHeldPixelSample& S : Samples)
 				{
 					AnomalyLodPreLockRule::StepActiveMeasuredPixels(NaturalState, S.MeasuredPx, S.bBoundsCentreInView, NaturalSettings);
