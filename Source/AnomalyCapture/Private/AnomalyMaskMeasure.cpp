@@ -135,7 +135,7 @@ int32 FAnomalyMaskMeasure::RefreshTagReleasability(
 		In.bInPendingSnapshot = Ext.bInPendingSnapshot;
 		In.bInPendingTargetMask = Ext.bInPendingTargetMask;
 		In.bM26ArmInFlight = IsRecordArmInFlight(i);
-		In.bM26MayArmAgain = AnomalyLabelSync::M26MayArmAgain(R.ArmsIssued, MaxArmsPerEvent, R.TargetActor.IsValid(),
+		In.bM26MayArmAgain = AnomalyLabelSync::M26MayArmAgain(R.ArmsIssued, MaxArmsForRecord(R), R.TargetActor.IsValid(),
 			R.bKnownUnmeasurable, R.bTagFailed, bArmWindowGate && R.bAwaitLabelled, Ext.bFireLive);
 		if (AnomalyLabelSync::IsTagReleasable(In))
 		{
@@ -464,7 +464,7 @@ bool FAnomalyMaskMeasure::ArmIfMeasurable(FAnomalyMaskSceneViewExtension* Sve, u
 	for (int32 i = 0; i < Records.Num(); ++i)
 	{
 		FAnomalyMaskRecord& R = Records[i];
-		if (R.ArmsIssued >= MaxArmsPerEvent)
+		if (R.ArmsIssued >= MaxArmsForRecord(R))
 		{
 			continue;
 		}
@@ -539,7 +539,7 @@ bool FAnomalyMaskMeasure::ArmProbeOnHidden(FAnomalyMaskSceneViewExtension* Sve, 
 	for (int32 i = 0; i < Records.Num(); ++i)
 	{
 		FAnomalyMaskRecord& R = Records[i];
-		if (R.ArmsIssued >= MaxArmsPerEvent)
+		if (R.ArmsIssued >= MaxArmsForRecord(R))
 		{
 			continue;
 		}

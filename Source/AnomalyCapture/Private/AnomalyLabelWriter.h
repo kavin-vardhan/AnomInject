@@ -173,6 +173,8 @@ namespace AnomalyLabel
 
 	int32 MarkLodUnconfirmed(FCaptureSnapshot& Snapshot, bool& bOutChecked);
 
+	int32 MarkLodUnseen(FCaptureSnapshot& Snapshot, int32 MinPixels);
+
 	bool FrameHasPartialLabelledEntry(const FCaptureSnapshot& Snapshot);
 
 	static constexpr int32 GTargetPixelsUnmeasured = -1;

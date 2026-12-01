@@ -62,6 +62,12 @@ class FAnomalyMaskMeasure
 {
 public:
 	static constexpr int32 MaxArmsPerEvent = 4;
+	static constexpr int32 MaxArmsDeferredEvent = 48;
+
+	static int32 MaxArmsForRecord(const FAnomalyMaskRecord& Record)
+	{
+		return Record.bAwaitLabelled ? MaxArmsDeferredEvent : MaxArmsPerEvent;
+	}
 
 	void BeginRun(FAnomalyStencilTagLedger* InLedger = nullptr);
 	void EndRun();

@@ -510,6 +510,8 @@ private:
 	TMap<FString, int32> LodSwapsByCause;
 	int32 LodRenderMismatchFrames = 0;
 	int32 LodRenderCheckedFrames = 0;
+	bool bNaturalLodPollOverridden = false;
+	float SavedNaturalLodPollRadius = 0.0f;
 
 	int32 ViewLagFrames = 0;
 	TArray<FAnomalyViewInfo> ViewRing;

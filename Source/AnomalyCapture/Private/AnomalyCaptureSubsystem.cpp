@@ -1009,6 +1009,12 @@ void UAnomalyCaptureSubsystem::Deinitialize()
 		FWorldDelegates::OnWorldTickEnd.Remove(MaskWorldTickEndHandle);
 		MaskWorldTickEndHandle.Reset();
 	}
+	if (bNaturalLodPollOverridden)
+	{
+		AnomalyViewport::SetPollRadius(SavedNaturalLodPollRadius);
+		bNaturalLodPollOverridden = false;
+	}
+	AnomalyLodTrigger::EndNaturalCaptureSession();
 	PreviewTee.Reset();
 	if (Async.IsValid())
 	{
@@ -1244,6 +1250,10 @@ void UAnomalyCaptureSubsystem::Tick(float DeltaTime)
 			}
 			CaptureCurrentFrame();
 			--PhaseFramesLeft;
+			if (PhaseFramesLeft > 0 && AnomalyLodTrigger::IsNaturalModeActive() && !BurstHoldsEventOpen())
+			{
+				PhaseFramesLeft = 0;
+			}
 		}
 		else if (bPositivesExtending)
 		{
@@ -4522,6 +4532,25 @@ void UAnomalyCaptureSubsystem::BeginActualRun()
 		(bAsyncCapture && bSveCapture) ? TEXT("available (SVE path)") : TEXT("UNAVAILABLE (backbuffer or sync path) - spatial lod_popping fires are refused render_record_unavailable"));
 	AnomalyLodTrigger::SetCaptureRenderRecord((bAsyncCapture && bSveCapture)
 		? AnomalyLodTrigger::ECaptureRenderRecord::Available : AnomalyLodTrigger::ECaptureRenderRecord::Unavailable);
+	{
+		static const FName GLodPoppingId(TEXT("lod_popping"));
+		const UAnomalyAutoInjectorSubsystem* StartAuto = ResolveAuto();
+		const bool bLodInRun = (!bTargetedMode && StartAuto && StartAuto->IsAnomalyEnabled(GLodPoppingId))
+			|| (bTargetedMode && TargetAnomalyId == GLodPoppingId);
+		const bool bWantNaturalLod = bLodInRun && bAsyncCapture && bSveCapture
+			&& AnomalyDefaults::GetLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::NaturalMode) != 0;
+		if (bWantNaturalLod)
+		{
+			SavedNaturalLodPollRadius = AnomalyViewport::GetPollRadius();
+			const float DesiredReach = (float)AnomalyDefaults::GetLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::CensusReachCm);
+			if (DesiredReach > SavedNaturalLodPollRadius)
+			{
+				AnomalyViewport::SetPollRadius(DesiredReach);
+				bNaturalLodPollOverridden = true;
+			}
+		}
+		AnomalyLodTrigger::BeginNaturalCaptureSession(GetWorld(), bWantNaturalLod, bTargetMaskEffective);
+	}
 
 	UE_LOG(LogAnomalyCapture, Log,
 		TEXT("Capture(m52): VETO ARM WINDOW = %s. EFFECTIVE READ-BACK, not the value requested. A ")
@@ -5163,6 +5192,36 @@ void UAnomalyCaptureSubsystem::ProcessCompletedFrames()
 				}
 			}
 		}
+		{
+			static const FName GLodPoppingId(TEXT("lod_popping"));
+			static const FString GHeldKey(TEXT("lod.held"));
+			static const FString GCentreKey(TEXT("lod.bounds_centre_in_view"));
+			for (int32 i = 0; i < Snap->Fires.Num(); ++i)
+			{
+				if (Snap->Fires[i].Id != GLodPoppingId || !Snap->Telemetry.IsValidIndex(i))
+				{
+					continue;
+				}
+				bool bHeld = false;
+				bool bCentreInView = true;
+				for (const TPair<FString, bool>& KV : Snap->Telemetry[i].Bools)
+				{
+					if (KV.Key == GHeldKey) { bHeld = KV.Value; }
+					else if (KV.Key == GCentreKey) { bCentreInView = KV.Value; }
+				}
+				if (bHeld)
+				{
+					const int32 Px = Snap->TargetPixels.IsValidIndex(i)
+						? Snap->TargetPixels[i] : AnomalyLabel::GTargetPixelsUnmeasured;
+					AnomalyLodTrigger::NoteHeldFramePixels(Snap->Fires[i].TargetActor.Get(), Px, bCentreInView);
+				}
+			}
+			if (bTargetMaskEffective)
+			{
+				const int32 MinPx = AnomalyDefaults::GetLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::LabelMinPx);
+				AnomalyLabel::MarkLodUnseen(*Snap, MinPx);
+			}
+		}
 		StepHideTransitions(*Snap);
 		StepFireWindowTransitions(*Snap);
 		StepSettleFlags(*Snap);
@@ -5674,6 +5733,12 @@ void UAnomalyCaptureSubsystem::BeginFire()
 		: false;
 	if (!bFired)
 	{
+		if (AnomalyLodTrigger::IsNaturalModeActive() && (!Auto || Auto->GetLiveFireCount() == 0))
+		{
+			Phase = ECapturePhase::LeadIn;
+			PhaseFramesLeft = 1;
+			return;
+		}
 		++ZeroMatchBursts;
 		UE_LOG(LogAnomalyCapture, Log, TEXT("Capture: burst %d fired nothing (zero-match / empty) Ã¢â‚¬â€ negatives only."),
 			BurstsDone + 1);
@@ -9508,6 +9573,12 @@ void UAnomalyCaptureSubsystem::FinishRun(bool bLogLine)
 
 		RevertSessionGlobals();
 		AnomalyDefaults::ReleaseLodAllowSkeletalLatch();
+		AnomalyLodTrigger::EndNaturalCaptureSession();
+		if (bNaturalLodPollOverridden)
+		{
+			AnomalyViewport::SetPollRadius(SavedNaturalLodPollRadius);
+			bNaturalLodPollOverridden = false;
+		}
 		AnomalyLodTrigger::SetCaptureRenderRecord(AnomalyLodTrigger::ECaptureRenderRecord::Unknown);
 
 		ComputeRunPacing();

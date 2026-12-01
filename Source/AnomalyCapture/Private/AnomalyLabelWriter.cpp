@@ -1,4 +1,5 @@
 #include "AnomalyLabelWriter.h"
+#include "AnomalyLodPreLockRule.h"
 #include "Containers/Set.h"
 #include "HAL/CriticalSection.h"
 #include "PixelFormat.h"
@@ -1035,6 +1036,56 @@ namespace AnomalyLabel
 			if (Snapshot.FireActive.IsValidIndex(i))
 			{
 				Snapshot.FireActive[i] = 0;
+			}
+			++Marked;
+		}
+		return Marked;
+	}
+
+	int32 MarkLodUnseen(FCaptureSnapshot& Snapshot, int32 MinPixels)
+	{
+		if (MinPixels <= 0)
+		{
+			return 0;
+		}
+		static const FString GLodId(TEXT("lod_popping"));
+		static const FString GHeldKey(TEXT("lod.held"));
+		const int32 N = Snapshot.Fires.Num();
+		int32 Marked = 0;
+		for (int32 i = 0; i < N; ++i)
+		{
+			if (Snapshot.Fires[i].Id.ToString() != GLodId || !Snapshot.Telemetry.IsValidIndex(i))
+			{
+				continue;
+			}
+			bool bHeld = false;
+			for (const TPair<FString, bool>& KV : Snapshot.Telemetry[i].Bools)
+			{
+				if (KV.Key == GHeldKey)
+				{
+					bHeld = KV.Value;
+					break;
+				}
+			}
+			const int32 Px = Snapshot.TargetPixels.IsValidIndex(i) ? Snapshot.TargetPixels[i] : GTargetPixelsUnmeasured;
+			if (!AnomalyLodPreLockRule::ShouldMarkUnseen(bHeld, Px, MinPixels))
+			{
+				continue;
+			}
+			if (Snapshot.EntryEmit.Num() != N) { Snapshot.EntryEmit.SetNumZeroed(N); }
+			if (Snapshot.EntryTransition.Num() != N) { Snapshot.EntryTransition.SetNumZeroed(N); }
+			if ((AnomalyLabelSync::EEntryEmit)Snapshot.EntryEmit[i] != AnomalyLabelSync::EEntryEmit::Suppress)
+			{
+				Snapshot.EntryEmit[i] = (uint8)AnomalyLabelSync::EEntryEmit::TransitionOnly;
+				Snapshot.EntryTransition[i] |= AnomalyLabelSync::ReasonLodSubvisible;
+			}
+			if (Snapshot.FireActive.IsValidIndex(i))
+			{
+				Snapshot.FireActive[i] = 0;
+			}
+			if (Snapshot.FireLabelled.IsValidIndex(i))
+			{
+				Snapshot.FireLabelled[i] = 0;
 			}
 			++Marked;
 		}
