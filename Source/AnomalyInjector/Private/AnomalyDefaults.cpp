@@ -2122,7 +2122,21 @@ namespace AnomalyDefaults
 				{ TEXT("LodPoppingHoldCapFrames"), TEXT("IAI.Anomaly.LodHoldCap"), 150, 1, 3000 },
 				{ TEXT("LodPoppingEntryFrames"), TEXT("IAI.Anomaly.LodEntryFrames"), 30, 1, 90 },
 				{ TEXT("LodPoppingDownPop"), TEXT("IAI.Anomaly.LodDownPop"), 0, 0, 1 },
-				{ TEXT("LodPoppingMinYawRateDegPerS"), TEXT("IAI.Anomaly.LodMinYawRate"), 5, 1, 180 }
+				{ TEXT("LodPoppingMinYawRateDegPerS"), TEXT("IAI.Anomaly.LodMinYawRate"), 5, 1, 180 },
+				{ TEXT("LodPoppingNaturalMode"), TEXT("IAI.Anomaly.LodNaturalMode"), 1, 0, 1 },
+				{ TEXT("LodPoppingHoldFrames"), TEXT("IAI.Anomaly.LodHoldFrames"), 18, 1, 180 },
+				{ TEXT("LodPoppingMinDistCm"), TEXT("IAI.Anomaly.LodMinDistCm"), 300, 50, 5000 },
+				{ TEXT("LodPoppingMaxDistCm"), TEXT("IAI.Anomaly.LodMaxDistCm"), 2400, 300, 10000 },
+				{ TEXT("LodPoppingPreLockMinDistCm"), TEXT("IAI.Anomaly.LodPreLockDistCm"), 2200, 300, 15000 },
+				{ TEXT("LodPoppingPreLockMaxDistCm"), TEXT("IAI.Anomaly.LodPreLockMaxDistCm"), 10000, 1000, 50000 },
+				{ TEXT("LodPoppingCooldownFrames"), TEXT("IAI.Anomaly.LodCooldownFrames"), 150, 1, 10000 },
+				{ TEXT("LodPoppingMinRadiusCm"), TEXT("IAI.Anomaly.LodMinRadiusCm"), 150, 10, 2000 },
+				{ TEXT("LodPoppingTriangleRatio"), TEXT("IAI.Anomaly.LodTriangleRatio"), 4, 2, 20 },
+				{ TEXT("LodPoppingMaxBoxPct"), TEXT("IAI.Anomaly.LodMaxBoxPct"), 60, 5, 100 },
+				{ TEXT("LodPoppingCensusMaxAgeFrames"), TEXT("IAI.Anomaly.LodCensusMaxAge"), 90, 1, 600 },
+				{ TEXT("LodPoppingCensusReachCm"), TEXT("IAI.Anomaly.LodCensusReachCm"), 4000, 500, 20000 },
+				{ TEXT("LodPoppingLabelMinPx"), TEXT("IAI.Anomaly.LodLabelMinPx"), 500, 0, 100000 },
+				{ TEXT("LodPoppingAllowVisibleDrop"), TEXT("IAI.Anomaly.LodAllowVisibleDrop"), 0, 0, 1 }
 			};
 			return Specs[FMath::Clamp((int32)Setting, 0, (int32)ELodTriggerSetting::Num - 1)];
 		}
@@ -2150,7 +2164,8 @@ namespace AnomalyDefaults
 			}
 			if (GConfig)
 			{
-				if (Setting == ELodTriggerSetting::DownPop)
+				if (Setting == ELodTriggerSetting::DownPop || Setting == ELodTriggerSetting::NaturalMode
+					|| Setting == ELodTriggerSetting::AllowVisibleDrop)
 				{
 					bool bFromIni = false;
 					if (GConfig->GetBool(SectionName(), Spec.Key, bFromIni, GGameIni))
@@ -2198,7 +2213,13 @@ namespace AnomalyDefaults
 
 	FString DescribeLodTriggerSettings()
 	{
-		static const TCHAR* Names[(int32)ELodTriggerSetting::Num] = { TEXT("armTimeout"), TEXT("holdCap"), TEXT("entryFrames"), TEXT("downPop"), TEXT("minYawRate") };
+		static const TCHAR* Names[(int32)ELodTriggerSetting::Num] = {
+			TEXT("armTimeout"), TEXT("holdCap"), TEXT("entryFrames"), TEXT("downPop"), TEXT("minYawRate"),
+			TEXT("naturalMode"), TEXT("holdFrames"), TEXT("minDistCm"), TEXT("maxDistCm"),
+			TEXT("preLockMinCm"), TEXT("preLockMaxCm"), TEXT("cooldown"), TEXT("minRadiusCm"),
+			TEXT("triRatio"), TEXT("maxBoxPct"), TEXT("censusMaxAge"), TEXT("censusReachCm"),
+			TEXT("labelMinPx"), TEXT("allowVisibleDrop")
+		};
 		FString Out;
 		for (int32 i = 0; i < (int32)ELodTriggerSetting::Num; ++i)
 		{
@@ -2319,6 +2340,206 @@ static FAutoConsoleCommand GLodDownPopCmd(
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 	{
 		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::DownPop, Args);
+	}));
+
+static FAutoConsoleCommand GLodNaturalModeCmd(
+	TEXT("IAI.Anomaly.LodNaturalMode"),
+	TEXT("Enable (1, default) or disable (0) natural pre-locked LOD popping during captures. When enabled, large multi-LOD objects ")
+	TEXT("are silently locked at their coarsest LOD while distant, off-screen or occluded, and pop straight to their finest allowed LOD ")
+	TEXT("when the player approaches or turns toward them in normal gameplay. Usage: IAI.Anomaly.LodNaturalMode <0|1|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::NaturalMode, Args);
+	}));
+
+static FAutoConsoleCommand GLodHoldFramesCmd(
+	TEXT("IAI.Anomaly.LodHoldFrames"),
+	TEXT("Visible held frames (>= label min px) before a natural LOD pop snaps to finest allowed LOD. Default 18, range [1..180]. Usage: IAI.Anomaly.LodHoldFrames <frames|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::HoldFrames, Args);
+	}));
+
+static FAutoConsoleCommand GLodMinDistCmd(
+	TEXT("IAI.Anomaly.LodMinDistCm"),
+	TEXT("Minimum distance in cm for promoting a pre-locked LOD target. Default 300, range [50..5000]. Usage: IAI.Anomaly.LodMinDistCm <cm|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::MinDistCm, Args);
+	}));
+
+static FAutoConsoleCommand GLodMaxDistCmd(
+	TEXT("IAI.Anomaly.LodMaxDistCm"),
+	TEXT("Maximum distance in cm for promoting a pre-locked LOD target. Default 2400, range [300..10000]. Usage: IAI.Anomaly.LodMaxDistCm <cm|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::MaxDistCm, Args);
+	}));
+
+static FAutoConsoleCommand GLodPreLockDistCmd(
+	TEXT("IAI.Anomaly.LodPreLockDistCm"),
+	TEXT("Minimum distance in cm for silently pre-locking an in-view distant LOD target. Default 2200, range [300..15000]. Usage: IAI.Anomaly.LodPreLockDistCm <cm|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::PreLockMinDistCm, Args);
+	}));
+
+static FAutoConsoleCommand GLodPreLockMaxDistCmd(
+	TEXT("IAI.Anomaly.LodPreLockMaxDistCm"),
+	TEXT("Maximum distance in cm for background LOD pre-locking. Default 10000, range [1000..50000]. Usage: IAI.Anomaly.LodPreLockMaxDistCm <cm|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::PreLockMaxDistCm, Args);
+	}));
+
+static FAutoConsoleCommand GLodCooldownCmd(
+	TEXT("IAI.Anomaly.LodCooldownFrames"),
+	TEXT("Cooldown frames before the same object may be pre-locked or popped again. Default 150, range [1..10000]. Usage: IAI.Anomaly.LodCooldownFrames <frames|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::CooldownFrames, Args);
+	}));
+
+static FAutoConsoleCommand GLodMinRadiusCmd(
+	TEXT("IAI.Anomaly.LodMinRadiusCm"),
+	TEXT("Minimum mesh bounds radius in cm for natural LOD popping candidates. Default 150, range [10..2000]. Usage: IAI.Anomaly.LodMinRadiusCm <cm|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::MinRadiusCm, Args);
+	}));
+
+static FAutoConsoleCommand GLodTriangleRatioCmd(
+	TEXT("IAI.Anomaly.LodTriangleRatio"),
+	TEXT("Minimum finest-to-coarsest triangle ratio for natural LOD candidates. Default 4, range [2..20]. Usage: IAI.Anomaly.LodTriangleRatio <ratio|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::TriangleRatio, Args);
+	}));
+
+static FAutoConsoleCommand GLodMaxBoxPctCmd(
+	TEXT("IAI.Anomaly.LodMaxBoxPct"),
+	TEXT("Maximum projected screen box percent for promoting a natural LOD target. Default 60, range [5..100]. Usage: IAI.Anomaly.LodMaxBoxPct <pct|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::MaxBoxPct, Args);
+	}));
+
+static FAutoConsoleCommand GLodCensusMaxAgeCmd(
+	TEXT("IAI.Anomaly.LodCensusMaxAge"),
+	TEXT("Maximum census reading age in frames accepted when promoting a natural LOD target. Default 90, range [1..600]. Usage: IAI.Anomaly.LodCensusMaxAge <frames|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::CensusMaxAgeFrames, Args);
+	}));
+
+static FAutoConsoleCommand GLodCensusReachCmd(
+	TEXT("IAI.Anomaly.LodCensusReachCm"),
+	TEXT("Temporary poll radius in cm while natural LOD popping is active during a capture. Default 4000, range [500..20000]. Usage: IAI.Anomaly.LodCensusReachCm <cm|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::CensusReachCm, Args);
+	}));
+
+static FAutoConsoleCommand GLodLabelMinPxCmd(
+	TEXT("IAI.Anomaly.LodLabelMinPx"),
+	TEXT("Minimum measured target mask pixels for a held lod_popping frame to be labelled and to trigger a pop. Default 500, range [0..100000]. Usage: IAI.Anomaly.LodLabelMinPx <px|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::LabelMinPx, Args);
+	}));
+
+static FAutoConsoleCommand GLodAllowVisibleDropCmd(
+	TEXT("IAI.Anomaly.LodAllowVisibleDrop"),
+	TEXT("Fallback toggle (default 0 = OFF): when 1 and no pre-locked object is ready, allow dropping an already-visible ahead object to coarsest LOD. Usage: IAI.Anomaly.LodAllowVisibleDrop <0|1|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::AllowVisibleDrop, Args);
+	}));
+
+namespace AnomalyDefaults
+{
+	namespace
+	{
+		constexpr float LodMinCensusPctCompiled = 0.4f;
+		float GLodMinCensusPctOverride = LodMinCensusPctCompiled;
+		bool GLodMinCensusPctOverrideSet = false;
+
+		float ResolveLodMinCensusPct(const TCHAR*& OutSource)
+		{
+			if (GLodMinCensusPctOverrideSet)
+			{
+				OutSource = TEXT("console");
+				return GLodMinCensusPctOverride;
+			}
+			float FromIni = 0.0f;
+			if (GConfig && GConfig->GetFloat(SectionName(), LodMinCensusPctKey(), FromIni, GGameIni))
+			{
+				if (FromIni >= 0.0f && FromIni <= 50.0f)
+				{
+					OutSource = TEXT("ini");
+					return FromIni;
+				}
+			}
+			OutSource = TEXT("compiled");
+			return LodMinCensusPctCompiled;
+		}
+	}
+
+	const TCHAR* LodMinCensusPctKey()
+	{
+		return TEXT("LodPoppingMinCensusPct");
+	}
+
+	float GetLodMinCensusPct()
+	{
+		const TCHAR* Source = TEXT("compiled");
+		return ResolveLodMinCensusPct(Source);
+	}
+
+	FString DescribeLodMinCensusPct()
+	{
+		const TCHAR* Source = TEXT("compiled");
+		const float Pct = ResolveLodMinCensusPct(Source);
+		return FString::Printf(TEXT("%.2f%%(%s)"), Pct, Source);
+	}
+
+	bool SetLodMinCensusPctOverride(float Pct)
+	{
+		if (!FMath::IsFinite(Pct) || Pct < 0.0f || Pct > 50.0f)
+		{
+			UE_LOG(LogAnomaly, Warning, TEXT("IAI.Anomaly.LodMinCensusPct: REFUSED %.3f - range is [0..50]."), Pct);
+			return false;
+		}
+		GLodMinCensusPctOverride = Pct;
+		GLodMinCensusPctOverrideSet = true;
+		return true;
+	}
+
+	void ClearLodMinCensusPctOverride()
+	{
+		GLodMinCensusPctOverrideSet = false;
+	}
+}
+
+static FAutoConsoleCommand GLodMinCensusPctCmd(
+	TEXT("IAI.Anomaly.LodMinCensusPct"),
+	TEXT("Minimum census visible frame percent for promoting a natural LOD target. Default 0.4, range [0..50]. Usage: IAI.Anomaly.LodMinCensusPct <pct|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		if (Args.Num() < 1)
+		{
+			UE_LOG(LogAnomaly, Log, TEXT("IAI.Anomaly.LodMinCensusPct: EFFECTIVE READ-BACK = %s."), *AnomalyDefaults::DescribeLodMinCensusPct());
+			return;
+		}
+		if (Args[0].Equals(TEXT("default"), ESearchCase::IgnoreCase))
+		{
+			AnomalyDefaults::ClearLodMinCensusPctOverride();
+		}
+		else if (Args[0].IsNumeric())
+		{
+			AnomalyDefaults::SetLodMinCensusPctOverride(FCString::Atof(*Args[0]));
+		}
+		UE_LOG(LogAnomaly, Log, TEXT("IAI.Anomaly.LodMinCensusPct: EFFECTIVE READ-BACK = %s."), *AnomalyDefaults::DescribeLodMinCensusPct());
 	}));
 
 namespace AnomalyDefaults

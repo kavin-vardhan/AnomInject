@@ -764,6 +764,15 @@ void UAnomalyAutoInjectorSubsystem::ClearCensusProvider()
 	}
 }
 
+FAnomalyCensusOpinion UAnomalyAutoInjectorSubsystem::QueryCensusOpinion(const AActor* Actor) const
+{
+	if (CensusQuery && Actor)
+	{
+		return CensusQuery(Actor);
+	}
+	return FAnomalyCensusOpinion();
+}
+
 bool UAnomalyAutoInjectorSubsystem::TryFireSpecific(FName Id, const FString& ActorName, const TArray<FString>& ExtraArgs)
 {
 	UWorld* World = GetWorld();

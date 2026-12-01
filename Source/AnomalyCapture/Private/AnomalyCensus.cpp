@@ -315,6 +315,14 @@ FAnomalyCensusOpinion FAnomalyCensus::QueryActor(const AActor* Actor) const
 
 	const int32 Age = (int32)(GFrameCounter - Found->MeasuredAtTick);
 	Out.AgeTicks = Age;
+	if (Found->Verdict == EAnomalyCensusVerdict::MeasuredZero)
+	{
+		Out.DrawnPct = 0.0f;
+	}
+	else if (Found->FramePx > 0)
+	{
+		Out.DrawnPct = 100.0f * (float)Found->DrawnPx / (float)Found->FramePx;
+	}
 	if (Age > Out.WindowTicks)
 	{
 		Out.Decision = EAnomalyCensusDecision::FallbackBounds;

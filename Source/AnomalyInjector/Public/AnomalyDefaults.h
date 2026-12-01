@@ -78,7 +78,29 @@ namespace AnomalyDefaults
 	ANOMALYINJECTOR_API void LatchLodAllowSkeletalForRun();
 	ANOMALYINJECTOR_API void ReleaseLodAllowSkeletalLatch();
 
-	enum class ELodTriggerSetting : uint8 { ArmTimeoutFrames = 0, HoldCapFrames = 1, EntryFrames = 2, DownPop = 3, MinYawRate = 4, Num = 5 };
+	enum class ELodTriggerSetting : uint8
+	{
+		ArmTimeoutFrames = 0,
+		HoldCapFrames = 1,
+		EntryFrames = 2,
+		DownPop = 3,
+		MinYawRate = 4,
+		NaturalMode = 5,
+		HoldFrames = 6,
+		MinDistCm = 7,
+		MaxDistCm = 8,
+		PreLockMinDistCm = 9,
+		PreLockMaxDistCm = 10,
+		CooldownFrames = 11,
+		MinRadiusCm = 12,
+		TriangleRatio = 13,
+		MaxBoxPct = 14,
+		CensusMaxAgeFrames = 15,
+		CensusReachCm = 16,
+		LabelMinPx = 17,
+		AllowVisibleDrop = 18,
+		Num = 19
+	};
 
 	ANOMALYINJECTOR_API const TCHAR* LodTriggerSettingKey(ELodTriggerSetting Setting);
 	ANOMALYINJECTOR_API const TCHAR* LodTriggerSettingConsole(ELodTriggerSetting Setting);
@@ -86,6 +108,11 @@ namespace AnomalyDefaults
 	ANOMALYINJECTOR_API FString DescribeLodTriggerSettings();
 	ANOMALYINJECTOR_API bool SetLodTriggerSettingOverride(ELodTriggerSetting Setting, int32 Value);
 	ANOMALYINJECTOR_API void ClearLodTriggerSettingOverride(ELodTriggerSetting Setting);
+	ANOMALYINJECTOR_API const TCHAR* LodMinCensusPctKey();
+	ANOMALYINJECTOR_API float GetLodMinCensusPct();
+	ANOMALYINJECTOR_API FString DescribeLodMinCensusPct();
+	ANOMALYINJECTOR_API bool SetLodMinCensusPctOverride(float Pct);
+	ANOMALYINJECTOR_API void ClearLodMinCensusPctOverride();
 
 	inline constexpr bool AllowTranslucentOnlyTargetsCompiled = false;
 

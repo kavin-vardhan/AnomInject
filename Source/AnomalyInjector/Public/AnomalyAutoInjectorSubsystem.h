@@ -79,6 +79,7 @@ public:
 		FAnomalyCensusFireReportFn InFireReport, int32 InWaitBudgetTicks);
 	void ClearCensusProvider();
 	bool HasCensusProvider() const { return (bool)CensusQuery; }
+	FAnomalyCensusOpinion QueryCensusOpinion(const AActor* Actor) const;
 
 	int32 RevertAllLiveFires();
 
