@@ -303,7 +303,7 @@ namespace AnomalyTexCorrupt
 				{
 					T->LODBias = E.LODBias;
 					T->NumCinematicMipLevels = E.Cinematic;
-					T->UpdateCachedLODBias();
+					AnomalyEngineCompat::UpdateTextureCachedLODBias(T);
 					T->UpdateResource();
 				}
 			}
@@ -372,7 +372,7 @@ namespace AnomalyTexCorrupt
 								E.Cinematic = T2->NumCinematicMipLevels;
 								T2->LODBias = Bias;
 								T2->NumCinematicMipLevels = Cin;
-								T2->UpdateCachedLODBias();
+								AnomalyEngineCompat::UpdateTextureCachedLODBias(T2);
 								T2->UpdateResource();
 								++Changed;
 								UE_LOG(LogAnomaly, Warning,

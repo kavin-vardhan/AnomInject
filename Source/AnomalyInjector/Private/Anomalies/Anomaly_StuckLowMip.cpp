@@ -9,6 +9,7 @@
 #include "UObject/ObjectKey.h"
 
 #include "AnomalyDefaults.h"
+#include "AnomalyEngineCompat.h"
 #include "AnomalyBenchGate.h"
 #include "AnomalyInjectorLog.h"
 #include "AnomalyInjectorSubsystem.h"
@@ -768,7 +769,7 @@ bool FAnomaly_StuckLowMip::Apply(UWorld* World, const TArray<FString>& Args)
 					B.TargetMips = AnomalyProxyBlur::TargetMips(B.BaselineResidentMips, S.NumNonStreamingLODs,
 						S.MaxNumLODs, Levels, AnomalyDefaults::StuckMipMinResidentMips);
 					Tex->NumCinematicMipLevels += S.MaxNumLODs - B.TargetMips;
-					Tex->UpdateCachedLODBias();
+					AnomalyEngineCompat::UpdateTextureCachedLODBias(Tex);
 					UStreamableRenderAsset* Asset = Tex;
 					Asset->StreamOut(B.TargetMips);
 				}
@@ -969,7 +970,7 @@ bool FAnomaly_StuckLowMip::Apply(UWorld* World, const TArray<FString>& Args)
 			for (int32 Attempt = 0; Attempt < 8; ++Attempt)
 			{
 				Tex->NumCinematicMipLevels = Candidate;
-				Tex->UpdateCachedLODBias();
+				AnomalyEngineCompat::UpdateTextureCachedLODBias(Tex);
 				Predicted = PredictMaxAllowedMips(Tex);
 				if (Predicted == TargetMips)
 				{
@@ -1218,7 +1219,7 @@ void FAnomaly_StuckLowMip::Revert()
 		}
 
 		Tex->NumCinematicMipLevels = H.SavedCinematicMips;
-		Tex->UpdateCachedLODBias();
+		AnomalyEngineCompat::UpdateTextureCachedLODBias(Tex);
 
 		UStreamableRenderAsset* Asset = Tex;
 		const bool bBusy = Asset->HasPendingInitOrStreaming();
@@ -1983,7 +1984,7 @@ void FAnomaly_StuckLowMip::RestoreBenchProxySources()
 		if (UTexture2D* Tex = B.Texture.Get())
 		{
 			Tex->NumCinematicMipLevels = B.SavedCinematicMips;
-			Tex->UpdateCachedLODBias();
+			AnomalyEngineCompat::UpdateTextureCachedLODBias(Tex);
 			UStreamableRenderAsset* Asset = Tex;
 			Asset->StreamIn(B.BaselineResidentMips, true);
 		}
