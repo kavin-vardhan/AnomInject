@@ -19,6 +19,8 @@
 #include "AnomalyStencilTag.h"
 #include "AnomalyChangeFamilyData.h"
 #include "AnomalyMaskServe.h"
+#include "AnomalySveViewFilter.h"
+#include "UnrealClient.h"
 
 #include "SceneView.h"
 #include "RenderGraphBuilder.h"
@@ -69,6 +71,10 @@ FAnomalyMaskSceneViewExtension::FAnomalyMaskSceneViewExtension(const FAutoRegist
 void FAnomalyMaskSceneViewExtension::BeginRenderViewFamily(FSceneViewFamily& InViewFamily)
 {
 	FScopeLock Lock(&StateCS);
+	if (!AnomalySveViewFilter::MatchesFamily({ OwnerScene, OwnerTarget }, InViewFamily.Scene, InViewFamily.RenderTarget))
+	{
+		return;
+	}
 	FAnomalyMaskArmBoundData* Data = InViewFamily.GetOrCreateExtentionData<FAnomalyMaskArmBoundData>();
 	Data->Bound = AnomalyMaskServe::BoundForFamily(NextArmSeq);
 }
@@ -76,7 +82,19 @@ void FAnomalyMaskSceneViewExtension::BeginRenderViewFamily(FSceneViewFamily& InV
 bool FAnomalyMaskSceneViewExtension::IsActiveThisFrame_Internal(const FSceneViewExtensionContext& Context) const
 {
 	FScopeLock Lock(&StateCS);
-	return PendingArms.Num() > 0;
+	if (PendingArms.Num() == 0)
+	{
+		return false;
+	}
+	const FRenderTarget* ContextTarget = Context.Viewport ? static_cast<const FRenderTarget*>(Context.Viewport) : nullptr;
+	return AnomalySveViewFilter::MatchesContext({ OwnerScene, OwnerTarget }, Context.Scene, ContextTarget);
+}
+
+void FAnomalyMaskSceneViewExtension::SetOwnerView(const void* InScene, const void* InTarget)
+{
+	FScopeLock Lock(&StateCS);
+	OwnerScene = InScene;
+	OwnerTarget = InTarget;
 }
 
 void FAnomalyMaskSceneViewExtension::ArmMask(uint64 RequestId, bool bWantPixels, FAnomalyChangeIssuePtr ChangeIssue)
@@ -174,6 +192,10 @@ FScreenPassTexture FAnomalyMaskSceneViewExtension::AfterTonemap_RenderThread(FRD
 	{
 		FScopeLock Lock(&StateCS);
 		if (PendingArms.Num() == 0)
+		{
+			return FinalizeMaskAfterPassOutput(GraphBuilder, View, Inputs, SceneColor);
+		}
+		if (!View.Family || !AnomalySveViewFilter::MatchesFamily({ OwnerScene, OwnerTarget }, View.Family->Scene, View.Family->RenderTarget))
 		{
 			return FinalizeMaskAfterPassOutput(GraphBuilder, View, Inputs, SceneColor);
 		}

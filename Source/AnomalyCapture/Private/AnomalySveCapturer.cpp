@@ -10,6 +10,7 @@
 #if ANOMALY_CAPTURE
 
 #include "AnomalyCaptureLog.h"
+#include "AnomalySveViewFilter.h"
 
 #include "CoreGlobals.h"
 #include "Engine/Texture2D.h"
@@ -27,6 +28,25 @@ void FAnomalySveCapturer::SetActive(bool bInActive)
 bool FAnomalySveCapturer::IsActive() const
 {
 	return ActiveFlag.GetValue() != 0;
+}
+
+void FAnomalySveCapturer::SetOwnerView(const void* InScene, const void* InTarget)
+{
+	FScopeLock Lock(&StateCS);
+	OwnerScene = InScene;
+	OwnerTarget = InTarget;
+}
+
+bool FAnomalySveCapturer::MatchesOwnerContext(const void* ContextScene, const void* ContextTarget) const
+{
+	FScopeLock Lock(&StateCS);
+	return AnomalySveViewFilter::MatchesContext({ OwnerScene, OwnerTarget }, ContextScene, ContextTarget);
+}
+
+bool FAnomalySveCapturer::MatchesOwnerFamily(const void* FamilyScene, const void* FamilyTarget) const
+{
+	FScopeLock Lock(&StateCS);
+	return AnomalySveViewFilter::MatchesFamily({ OwnerScene, OwnerTarget }, FamilyScene, FamilyTarget);
 }
 
 bool FAnomalySveCapturer::ExtendRenderWatch(uint64 RequestId, const TArray<UTexture2D*>& Added)

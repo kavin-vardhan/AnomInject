@@ -47,6 +47,9 @@ public:
 
 	void SetActive(bool bInActive);
 	bool IsActive() const;
+	void SetOwnerView(const void* InScene, const void* InTarget);
+	bool MatchesOwnerContext(const void* ContextScene, const void* ContextTarget) const;
+	bool MatchesOwnerFamily(const void* FamilyScene, const void* FamilyTarget) const;
 
 	void ArmWanted(uint64 RequestId, FAnomalyChangeIssuePtr ChangeIssue = nullptr,
 		const TArray<class UTexture2D*>* RenderWatch = nullptr);
@@ -109,6 +112,8 @@ private:
 	TWeakPtr<FAnomalyChangeStage, ESPMode::ThreadSafe> ChangeStage;
 	FAnomalyChangeIssuePtr LastIssuedIdentity;
 	FAnomalySveHandshakeStats Handshake;
+	const void* OwnerScene = nullptr;
+	const void* OwnerTarget = nullptr;
 	FThreadSafeCounter ActiveFlag;
 	FThreadSafeCounter Submits;
 

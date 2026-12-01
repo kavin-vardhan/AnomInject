@@ -61,6 +61,7 @@ public:
 	void ArmMask(uint64 RequestId, bool bWantPixels = false, FAnomalyChangeIssuePtr ChangeIssue = nullptr);
 	void SetAssignedTags(const TSet<uint8>& InAssignedTags);
 	void SetReduceMode(EAnomalyMaskReduceMode InMode);
+	void SetOwnerView(const void* InScene, const void* InTarget);
 	void EnqueueDrain(bool bFinal = false);
 	bool TakeMaskResult(uint64 RequestId, FAnomalyMaskResult& Out, bool bRemove = true);
 	int32 NumPendingArms() const;
@@ -99,6 +100,8 @@ private:
 	uint32 DeferredFamilyFrame = MAX_uint32;
 	TSet<uint8> AssignedTags;
 	EAnomalyMaskReduceMode ReduceMode = EAnomalyMaskReduceMode::Gpu;
+	const void* OwnerScene = nullptr;
+	const void* OwnerTarget = nullptr;
 	float DepthBias = 1.0e-5f;
 
 	TArray<FMaskInFlight> InFlight;

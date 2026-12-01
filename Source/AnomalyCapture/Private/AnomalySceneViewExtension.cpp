@@ -24,6 +24,7 @@
 #include "RenderingThread.h"
 #include "SceneUtils.h"
 #include "SceneView.h"
+#include "UnrealClient.h"
 #if __has_include("TemporalUpscaler.h")
 #include "TemporalUpscaler.h"
 #else
@@ -63,7 +64,12 @@ FAnomalySceneViewExtension::FAnomalySceneViewExtension(const FAutoRegister& Auto
 bool FAnomalySceneViewExtension::IsActiveThisFrame_Internal(const FSceneViewExtensionContext& Context) const
 {
 	TSharedPtr<FAnomalySveCapturer, ESPMode::ThreadSafe> Cap = Capturer.Pin();
-	return Cap.IsValid() && Cap->IsActive();
+	if (!Cap.IsValid() || !Cap->IsActive())
+	{
+		return false;
+	}
+	const FRenderTarget* ContextTarget = Context.Viewport ? static_cast<const FRenderTarget*>(Context.Viewport) : nullptr;
+	return Cap->MatchesOwnerContext(Context.Scene, ContextTarget);
 }
 
 void FAnomalySceneViewExtension::BeginRenderViewFamily(FSceneViewFamily& InViewFamily)
@@ -77,6 +83,18 @@ void FAnomalySceneViewExtension::BeginRenderViewFamily(FSceneViewFamily& InViewF
 	if (InViewFamily.Views.Num() == 0 || !InViewFamily.Views[0]
 		|| InViewFamily.Views[0]->bIsSceneCapture || InViewFamily.Views[0]->bIsReflectionCapture)
 	{
+		Cap->NoteIneligibleFamily();
+		return;
+	}
+
+	if (!Cap->MatchesOwnerFamily(InViewFamily.Scene, InViewFamily.RenderTarget))
+	{
+		const auto PendingOwner = Cap->PeekChangeIssue();
+		const auto Owner = PendingOwner.IsValid() ? PendingOwner : Cap->GetOwnerIssue();
+		if (Owner.IsValid())
+		{
+			if (auto Stage = Owner->Stage.Pin()) { Stage->Diagnostic(TEXT("view_rejected")); }
+		}
 		Cap->NoteIneligibleFamily();
 		return;
 	}
@@ -165,7 +183,8 @@ FScreenPassTexture FAnomalySceneViewExtension::AfterPass_RenderThread(FRDGBuilde
 	const FScreenPassTexture SceneColor = Inputs.GetInput(EPostProcessMaterialInput::SceneColor);
 
 	TSharedPtr<FAnomalySveCapturer, ESPMode::ThreadSafe> Cap = Capturer.Pin();
-	if (!Cap.IsValid() || !SceneColor.IsValid() || View.bIsSceneCapture || View.bIsReflectionCapture)
+	if (!Cap.IsValid() || !SceneColor.IsValid() || View.bIsSceneCapture || View.bIsReflectionCapture
+		|| !View.Family || !Cap->MatchesOwnerFamily(View.Family->Scene, View.Family->RenderTarget))
 	{
 		return FinalizeSveAfterPassOutput(GraphBuilder, View, Inputs, SceneColor);
 	}
