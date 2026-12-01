@@ -374,6 +374,90 @@ bool FAnomaly_LodPopping::ApplySpatial(UWorld* World, const FString& Substring, 
 		return false;
 	}
 
+	if (AnomalyLodTrigger::IsNaturalModeActive())
+	{
+		AActor* TargetActor = nullptr;
+		for (const TWeakObjectPtr<UMeshComponent>& Weak : Meshes)
+		{
+			if (UMeshComponent* M = Weak.Get())
+			{
+				if (M->GetOwner())
+				{
+					TargetActor = M->GetOwner();
+					break;
+				}
+			}
+		}
+		if (TargetActor)
+		{
+			const AnomalyLodTrigger::FNaturalClaim Claim = AnomalyLodTrigger::ClaimNaturalCandidateForActor(World, TargetActor, GLodForceTrigger);
+			if (Claim.bClaimed && Claim.Mesh.IsValid())
+			{
+				UStaticMeshComponent* Best = Claim.Mesh.Get();
+				Targets.Reset();
+				bNaturalManaged = true;
+				bNaturalSwapThisFrame = false;
+				bNaturalSwapEmitted = false;
+				bNaturalMaskAvailable = AnomalyLodTrigger::IsNaturalMaskAvailable();
+				NaturalSettings = AnomalyLodTrigger::GetNaturalSettings();
+				NaturalState = AnomalyLodPreLockRule::FActiveState();
+				NaturalState.bHeld = true;
+				NaturalState.HeldLod = Claim.HeldLod;
+				NaturalState.FinestLod = Claim.FinestLod;
+				Mode = Claim.bWasOffScreen ? EMode::ViewEntry : EMode::DistanceThreshold;
+				NaturalOrigin = Claim.bWasPreLocked
+					? (FString(TEXT("prelock_")) + UTF8_TO_TCHAR(AnomalyLodPreLockRule::DescribePreLockReason(Claim.PreLockReason)))
+					: TEXT("visible_drop");
+				SpatialMesh = Best;
+				SpatialMeshName = Best->GetName();
+				WorldRef = World;
+				SavedForcedLod = Claim.SavedForcedLod;
+				float Sizes[AnomalyLod::MaxLodEntries];
+				NumLods = AnomalyLod::GetLodScreenSizes(Best, Sizes, Triangles);
+				Tracker = FTracker();
+				Tracker.Mode = Mode;
+				Tracker.HeldLod = Claim.HeldLod;
+				Tracker.bHeld = true;
+				Tracker.bWrongSeen = true;
+				ArmedFramesAhead = 0;
+				HistoryCount = 0;
+				SwapsRecorded = 0;
+				bHoldOpenAtLastTickEnd = true;
+				Eval = FTickEndEval();
+				StoredTickEnd = FTickEndEval();
+				StoredTickEndFrame = 0;
+				ReleasedAtSeconds = -1.0;
+				bDithered = false;
+				for (int32 MaterialIndex = 0; MaterialIndex < Best->GetNumMaterials(); ++MaterialIndex)
+				{
+					const UMaterialInterface* Material = Best->GetMaterial(MaterialIndex);
+					bDithered = bDithered || (Material && Material->IsDitheredLODTransition());
+				}
+				AppliedFrame = GFrameCounter;
+				LastCommittedFrame = 0;
+				if (Best->ForcedLodModel != Claim.HeldLod + 1)
+				{
+					Best->SetForcedLodModel(Claim.HeldLod + 1);
+				}
+				bActive = true;
+				TArray<UMeshComponent*> Forced;
+				Forced.Add(Best);
+				AnomalyLod::ScopeEventToForcedComponents(Forced, ScopedOwners, TEXT("lod_popping"));
+				UE_LOG(LogAnomaly, Log,
+					TEXT("lod_popping: ARMED (natural) '%s' origin=%s mode=%s held_lod=%d finest_lod=%d (forced=%d, saved=%d) hold_frames=%d label_min_px=%d mask_avail=%d."),
+					*Best->GetName(), *NaturalOrigin, UTF8_TO_TCHAR(DescribeMode(Mode)), Claim.HeldLod, Claim.FinestLod,
+					Best->ForcedLodModel, SavedForcedLod, NaturalSettings.HoldFrames, NaturalSettings.LabelMinPx,
+					bNaturalMaskAvailable ? 1 : 0);
+				return true;
+			}
+			if (Requested == EMode::Auto)
+			{
+				LastRefusal = FString(TEXT("lod_not_armable:")) + (Claim.Refusal.IsEmpty() ? FString(TEXT("not_prelocked")) : Claim.Refusal);
+				return false;
+			}
+		}
+	}
+
 	const AnomalyLod::FLodViewScope Scope(World);
 	TMap<FString, int32> Refusals;
 	UStaticMeshComponent* Best = nullptr;
@@ -524,15 +608,16 @@ const FAnomaly_LodPopping::FTickEndEval& FAnomaly_LodPopping::EvaluateNow() cons
 		Eval = FTickEndEval();
 		return Eval;
 	}
+	const uint64 CacheFrame = bNaturalManaged ? GFrameCounter : LastCommittedFrame;
 	if (Eval.bValid && Eval.CameraLocation.Equals(View.Origin, 0.0f) && Eval.CameraRotation.Equals(View.Rotation, 0.0f)
-		&& Eval.BoundsOrigin.Equals(Mesh->Bounds.Origin, 0.0f) && Eval.bHeld == Tracker.bHeld && Eval.Frame == LastCommittedFrame)
+		&& Eval.BoundsOrigin.Equals(Mesh->Bounds.Origin, 0.0f) && Eval.bHeld == Tracker.bHeld && Eval.Frame == CacheFrame)
 	{
 		return Eval;
 	}
 	using namespace AnomalyLodTriggerRule;
 	FTickEndEval E;
 	E.bValid = true;
-	E.Frame = LastCommittedFrame;
+	E.Frame = CacheFrame;
 	E.CameraLocation = View.Origin;
 	E.CameraRotation = View.Rotation;
 	E.BoundsOrigin = Mesh->Bounds.Origin;
@@ -540,7 +625,16 @@ const FAnomaly_LodPopping::FTickEndEval& FAnomaly_LodPopping::EvaluateNow() cons
 	const AnomalyLod::FLodViewScope Scope(World);
 	const AnomalyLod::FEngineLodPrediction Pred = AnomalyLod::PredictEngineLod(Scope.GetView(), Mesh);
 	bool bOnScreen = false;
-	E.Input.CoveragePct = AnomalyLodTrigger::GetComponentCoveragePct(World, Mesh, &bOnScreen);
+	if (bNaturalManaged)
+	{
+		float InsetDeg = -180.0f;
+		bOnScreen = AnomalyLodTrigger::IsComponentRendererOnScreen(World, View, Mesh, 0.0f, E.bBoundsCentreInView, InsetDeg);
+		E.Input.CoveragePct = AnomalyLodTrigger::GetComponentCoveragePct(World, Mesh, nullptr);
+	}
+	else
+	{
+		E.Input.CoveragePct = AnomalyLodTrigger::GetComponentCoveragePct(World, Mesh, &bOnScreen);
+	}
 	E.Input.bOnScreen = bOnScreen;
 	E.Input.bInFrustum = bOnScreen || AnomalyViewport::IsComponentInFrustum(View, Mesh);
 	E.Input.EngineLod = Pred.bValid ? Pred.EngineLod : -1;
@@ -549,6 +643,45 @@ const FAnomaly_LodPopping::FTickEndEval& FAnomaly_LodPopping::EvaluateNow() cons
 	E.Input.BoundsScreenSize = Pred.BoundsScreenSize;
 	E.DistanceCm = AnomalyLodTrigger::GetDistanceToBoundsCm(View.Origin, Mesh);
 	E.MinLod = Pred.bValid ? Pred.MinLod : -1;
+	if (bNaturalManaged)
+	{
+		E.bHeld = NaturalState.bHeld;
+		E.Input.bContrast = ContrastPasses(Triangles, NumLods, NaturalState.HeldLod, E.Input.EngineLod, NaturalSettings.EngineStepTriangleRatio);
+		if (bNaturalSwapThisFrame)
+		{
+			E.Observation.Class = EFrameClass::Negative;
+			E.Observation.bSwap = true;
+			E.Observation.Cause = (Mode == EMode::ViewEntry) ? ESwapCause::ViewEntry : ESwapCause::Distance;
+			E.Observation.bDown = false;
+			E.Observation.FromLod = NaturalState.HeldLod;
+			E.Observation.ToLod = NaturalState.FinestLod;
+			E.bHoldOpen = false;
+		}
+		else if (NaturalState.bHeld)
+		{
+			if (E.Input.bOnScreen && E.Input.EngineLod >= 0 && E.Input.EngineLod < NaturalState.HeldLod)
+			{
+				E.Observation.Class = EFrameClass::Positive;
+			}
+			else if (E.Input.bInFrustum && E.Input.EngineLod >= 0 && E.Input.EngineLod < NaturalState.HeldLod)
+			{
+				E.Observation.Class = EFrameClass::Occluded;
+			}
+			else
+			{
+				E.Observation.Class = EFrameClass::Negative;
+			}
+			E.bHoldOpen = true;
+		}
+		else
+		{
+			E.Observation.Class = EFrameClass::Negative;
+			E.bHoldOpen = false;
+		}
+		E.bCapReached = false;
+		Eval = E;
+		return Eval;
+	}
 	if (GLodPredictStaleView && HistoryCount > 0 && Pred.bValid)
 	{
 		float Sizes[AnomalyLod::MaxLodEntries];
@@ -624,6 +757,93 @@ void FAnomaly_LodPopping::Tick(float DeltaSeconds)
 
 	if (Mode != AnomalyLodTriggerRule::EMode::Periodic)
 	{
+		if (bNaturalManaged)
+		{
+			UStaticMeshComponent* Mesh = SpatialMesh.Get();
+			if (!Mesh)
+			{
+				NaturalState.bHeld = false;
+				NaturalState.bAborted = true;
+				bHoldOpenAtLastTickEnd = false;
+				return;
+			}
+			if (bNaturalSwapThisFrame && bNaturalSwapEmitted)
+			{
+				bNaturalSwapThisFrame = false;
+			}
+			if (bLaggedRelease)
+			{
+				bLaggedRelease = false;
+				Mesh->SetForcedLodModel(NaturalState.FinestLod + 1);
+				ReleasedAtSeconds = WorldRef.IsValid() ? WorldRef->GetTimeSeconds() : -1.0;
+				UE_LOG(LogAnomaly, Warning, TEXT("lod_popping: BENCH RELEASE-LAG (natural) - pop reaches mesh one tick late."));
+			}
+			if (NaturalState.bHeld)
+			{
+				TArray<AnomalyLodTrigger::FHeldPixelSample> Samples;
+				AnomalyLodTrigger::ConsumeHeldFramePixels(Mesh->GetOwner(), Samples);
+				for (const AnomalyLodTrigger::FHeldPixelSample& S : Samples)
+				{
+					AnomalyLodPreLockRule::StepActiveMeasuredPixels(NaturalState, S.MeasuredPx, S.bBoundsCentreInView, NaturalSettings);
+				}
+				const FTickEndEval& E = EvaluateNow();
+				AnomalyLodPreLockRule::FActiveTickInput TickIn;
+				TickIn.bOnScreen = E.bValid && E.Input.bOnScreen;
+				TickIn.bTemporalAgree = E.bValid && AnomalyLodTriggerRule::TemporalAgree(E.Input.TemporalLod0, E.Input.TemporalLod1);
+				TickIn.bMaskAvailable = bNaturalMaskAvailable;
+				const AnomalyLodPreLockRule::EActiveAction Act = AnomalyLodPreLockRule::DecideActiveTick(NaturalState, TickIn, NaturalSettings);
+				if (Act == AnomalyLodPreLockRule::EActiveAction::PopToFinest)
+				{
+					if (GLodReleaseLag)
+					{
+						bLaggedRelease = true;
+					}
+					else
+					{
+						Mesh->SetForcedLodModel(NaturalState.FinestLod + 1);
+						ReleasedAtSeconds = WorldRef.IsValid() ? WorldRef->GetTimeSeconds() : -1.0;
+					}
+					Tracker.bHeld = false;
+					Tracker.State = AnomalyLodTriggerRule::EState::Swapped;
+					bNaturalSwapThisFrame = true;
+					bNaturalSwapEmitted = false;
+					++SwapsRecorded;
+					Eval = FTickEndEval();
+					UE_LOG(LogAnomaly, Log,
+						TEXT("lod_popping: NATURAL POP '%s' origin=%s lod %d -> %d (visible_held=%d last_px=%d distance_cm=%.1f)."),
+						*Mesh->GetName(), *NaturalOrigin, NaturalState.HeldLod, NaturalState.FinestLod,
+						NaturalState.VisibleHeldFrames, NaturalState.LastMeasuredPx, E.DistanceCm);
+				}
+				else if (Act == AnomalyLodPreLockRule::EActiveAction::AbortOutOfView)
+				{
+					Tracker.bHeld = false;
+					Tracker.State = AnomalyLodTriggerRule::EState::Released;
+					if (!GLodSkipRestore)
+					{
+						Mesh->SetForcedLodModel(SavedForcedLod);
+					}
+					AnomalyLodTrigger::NoteCooldown(Mesh);
+					bHoldOpenAtLastTickEnd = false;
+					Eval = FTickEndEval();
+					UE_LOG(LogAnomaly, Log, TEXT("lod_popping: NATURAL ABORT (out_of_view) '%s'."), *Mesh->GetName());
+				}
+				else if (Act == AnomalyLodPreLockRule::EActiveAction::AbortHiddenBlacklist)
+				{
+					Tracker.bHeld = false;
+					Tracker.State = AnomalyLodTriggerRule::EState::Released;
+					if (!GLodSkipRestore)
+					{
+						Mesh->SetForcedLodModel(SavedForcedLod);
+					}
+					AnomalyLodTrigger::BlacklistHidden(Mesh);
+					bHoldOpenAtLastTickEnd = false;
+					Eval = FTickEndEval();
+					UE_LOG(LogAnomaly, Log, TEXT("lod_popping: NATURAL ABORT (hidden_blacklisted) '%s' (zero_px=%d)."),
+						*Mesh->GetName(), NaturalState.ZeroPxCentreInViewFrames);
+				}
+			}
+			return;
+		}
 		CommitPreviousFrame();
 		UStaticMeshComponent* Mesh = SpatialMesh.Get();
 		if (!Mesh)
@@ -683,7 +903,36 @@ void FAnomaly_LodPopping::Tick(float DeltaSeconds)
 void FAnomaly_LodPopping::ReleaseSpatial()
 {
 	UStaticMeshComponent* Mesh = SpatialMesh.Get();
-	if (Mesh)
+	if (bNaturalManaged)
+	{
+		if (Mesh)
+		{
+			if (NaturalState.bPopped && !GLodSkipRestore)
+			{
+				if (Mesh->ForcedLodModel != NaturalState.FinestLod + 1)
+				{
+					Mesh->SetForcedLodModel(NaturalState.FinestLod + 1);
+				}
+				AnomalyLodTrigger::HandOffPostPopHold(Mesh, SavedForcedLod, NaturalState.FinestLod);
+				UE_LOG(LogAnomaly, Log,
+					TEXT("lod_popping: REVERT (natural) '%s' origin=%s handed to post-pop hold (finest_forced=%d, saved=%d) RESTORED; swaps=%d."),
+					*Mesh->GetName(), *NaturalOrigin, Mesh->ForcedLodModel, SavedForcedLod, SwapsRecorded);
+			}
+			else
+			{
+				if (Mesh->ForcedLodModel != SavedForcedLod && !GLodSkipRestore)
+				{
+					Mesh->SetForcedLodModel(SavedForcedLod);
+				}
+				AnomalyLodTrigger::NoteCooldown(Mesh);
+				UE_LOG(LogAnomaly, Log,
+					TEXT("lod_popping: REVERT (natural) '%s' origin=%s forced_lod_model read back %d (saved %d) %s; swaps=%d."),
+					*Mesh->GetName(), *NaturalOrigin, Mesh->ForcedLodModel, SavedForcedLod,
+					Mesh->ForcedLodModel == SavedForcedLod ? TEXT("RESTORED") : TEXT("NOT RESTORED"), SwapsRecorded);
+			}
+		}
+	}
+	else if (Mesh)
 	{
 		const bool bWasHeld = Tracker.bHeld;
 		const bool bVisible = bWasHeld && Tracker.bHasLast && Tracker.LastClass == AnomalyLodTriggerRule::EFrameClass::Positive;
@@ -710,6 +959,12 @@ void FAnomaly_LodPopping::ReleaseSpatial()
 	WorldRef.Reset();
 	bLaggedRelease = false;
 	bDithered = false;
+	bNaturalManaged = false;
+	bNaturalSwapThisFrame = false;
+	bNaturalSwapEmitted = false;
+	bNaturalMaskAvailable = true;
+	NaturalOrigin.Reset();
+	NaturalState = AnomalyLodPreLockRule::FActiveState();
 	ReleasedAtSeconds = -1.0;
 	Tracker = AnomalyLodTriggerRule::FTracker();
 	Eval = FTickEndEval();
@@ -745,14 +1000,29 @@ void FAnomaly_LodPopping::Revert()
 
 int32 FAnomaly_LodPopping::GetDeferredOnsetTimeoutFrames() const
 {
-	return Mode == AnomalyLodTriggerRule::EMode::Periodic ? -1
-		: AnomalyLodTriggerRule::ArmTimeoutFramesFor(Mode,
-			AnomalyDefaults::GetLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::ArmTimeoutFrames), ArmedFramesAhead, Settings.EntryFrames);
+	if (Mode == AnomalyLodTriggerRule::EMode::Periodic)
+	{
+		return -1;
+	}
+	if (bNaturalManaged)
+	{
+		return NaturalState.bAborted ? 1 : FMath::Max(16, NaturalSettings.HoldFrames + 16);
+	}
+	return AnomalyLodTriggerRule::ArmTimeoutFramesFor(Mode,
+		AnomalyDefaults::GetLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::ArmTimeoutFrames), ArmedFramesAhead, Settings.EntryFrames);
 }
 
 bool FAnomaly_LodPopping::IsHoldingEventOpen() const
 {
-	return bActive && Mode != AnomalyLodTriggerRule::EMode::Periodic && bHoldOpenAtLastTickEnd;
+	if (!bActive || Mode == AnomalyLodTriggerRule::EMode::Periodic)
+	{
+		return false;
+	}
+	if (bNaturalManaged)
+	{
+		return NaturalState.bHeld || (bNaturalSwapThisFrame && !bNaturalSwapEmitted);
+	}
+	return bHoldOpenAtLastTickEnd;
 }
 
 bool FAnomaly_LodPopping::HasDeferredOnsetBegun() const
@@ -760,6 +1030,10 @@ bool FAnomaly_LodPopping::HasDeferredOnsetBegun() const
 	if (!bActive || Mode == AnomalyLodTriggerRule::EMode::Periodic)
 	{
 		return false;
+	}
+	if (bNaturalManaged)
+	{
+		return true;
 	}
 	if (Tracker.bWrongSeen)
 	{
@@ -775,6 +1049,17 @@ void FAnomaly_LodPopping::NoteCapturedFrame(bool bAnomalousThisFrame)
 	if (!bActive || Mode == AnomalyLodTriggerRule::EMode::Periodic)
 	{
 		bHoldOpenAtLastTickEnd = false;
+		return;
+	}
+	if (bNaturalManaged)
+	{
+		StoredTickEnd = EvaluateNow();
+		StoredTickEndFrame = GFrameCounter;
+		if (bNaturalSwapThisFrame)
+		{
+			bNaturalSwapEmitted = true;
+		}
+		bHoldOpenAtLastTickEnd = NaturalState.bHeld || (bNaturalSwapThisFrame && !bNaturalSwapEmitted);
 		return;
 	}
 	StoredTickEnd = EvaluateNow();
@@ -832,13 +1117,18 @@ bool FAnomaly_LodPopping::GetTelemetry(FAnomalyTelemetry& Out) const
 	Out.AddFloat(TEXT("lod.distance_cm"), E.DistanceCm);
 	Out.AddFloat(TEXT("lod.coverage_pct"), E.Input.CoveragePct);
 	Out.AddBool(TEXT("lod.on_screen"), E.Input.bOnScreen);
-	Out.AddBool(TEXT("lod.held"), Tracker.bHeld);
-	Out.AddBool(TEXT("lod.probe"), Tracker.bHeld || InPostReleaseWindow());
+	Out.AddBool(TEXT("lod.held"), bNaturalManaged ? NaturalState.bHeld : Tracker.bHeld);
+	Out.AddBool(TEXT("lod.probe"), (bNaturalManaged ? NaturalState.bHeld : Tracker.bHeld) || InPostReleaseWindow());
 	Out.AddBool(TEXT("lod.dithered"), bDithered);
 	Out.AddInt(TEXT("lod.min_lod"), E.MinLod);
 	Out.AddInt(TEXT("lod.temporal0"), E.Input.TemporalLod0);
 	Out.AddInt(TEXT("lod.temporal1"), E.Input.TemporalLod1);
 	Out.AddBool(TEXT("lod.in_frustum"), E.Input.bInFrustum);
+	Out.AddBool(TEXT("lod.bounds_centre_in_view"), E.bBoundsCentreInView);
+	if (bNaturalManaged)
+	{
+		Out.AddString(TEXT("lod.natural_origin"), NaturalOrigin);
+	}
 	Out.AddBool(TEXT("lod.subvisible"), IsFlaggedClass(Class));
 	Out.AddBool(TEXT("lod.swap"), E.Observation.bSwap);
 	Out.AddBool(TEXT("lod.cap_reached"), E.bCapReached);
@@ -873,6 +1163,7 @@ void FAnomaly_LodPopping::OnWorldTeardown()
 	{
 		Revert();
 	}
+	AnomalyLodTrigger::EndNaturalCaptureSession();
 }
 
 #if !UE_BUILD_SHIPPING

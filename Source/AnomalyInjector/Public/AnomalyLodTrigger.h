@@ -3,11 +3,13 @@
 #include "CoreMinimal.h"
 #include "AnomalyLod.h"
 #include "AnomalyLodTriggerRule.h"
+#include "AnomalyLodPreLockRule.h"
 
 class UWorld;
 class AActor;
 class UMeshComponent;
 class UStaticMeshComponent;
+struct FAnomalyViewInfo;
 
 namespace AnomalyLodTrigger
 {
@@ -18,6 +20,7 @@ namespace AnomalyLodTrigger
 		FVector CameraOld = FVector::ZeroVector;
 		float YawNow = 0.0f;
 		float YawRateDegPerS = 0.0f;
+		float MoveSpeedCmPerS = 0.0f;
 		float Seconds = 0.0f;
 		float FrameSeconds = 0.0f;
 		int32 FramesBack = 0;
@@ -35,6 +38,25 @@ namespace AnomalyLodTrigger
 		float ClosingSpeedCmPerS = 0.0f;
 		float AngleOutsideFrustumDeg = -1.0f;
 		AnomalyLod::FEngineLodPrediction Prediction;
+	};
+
+	struct FNaturalClaim
+	{
+		bool bClaimed = false;
+		TWeakObjectPtr<UStaticMeshComponent> Mesh;
+		int32 SavedForcedLod = 0;
+		int32 HeldLod = -1;
+		int32 FinestLod = 0;
+		bool bWasPreLocked = false;
+		bool bWasOffScreen = false;
+		AnomalyLodPreLockRule::EPreLockReason PreLockReason = AnomalyLodPreLockRule::EPreLockReason::NotEligible;
+		FString Refusal;
+	};
+
+	struct FHeldPixelSample
+	{
+		int32 MeasuredPx = -1;
+		bool bBoundsCentreInView = false;
 	};
 
 	enum class ECaptureRenderRecord : uint8 { Unknown = 0, Available = 1, Unavailable = 2 };
@@ -56,6 +78,33 @@ namespace AnomalyLodTrigger
 	ANOMALYINJECTOR_API FPredictStats GetPredictStats();
 
 	ANOMALYINJECTOR_API AnomalyLodTriggerRule::FSettings GetSettings();
+
+	ANOMALYINJECTOR_API AnomalyLodPreLockRule::FSettings GetNaturalSettings();
+
+	ANOMALYINJECTOR_API void BeginNaturalCaptureSession(UWorld* World, bool bEnableNaturalMode, bool bMaskAvailable = true);
+
+	ANOMALYINJECTOR_API void EndNaturalCaptureSession();
+
+	ANOMALYINJECTOR_API bool IsNaturalModeActive();
+
+	ANOMALYINJECTOR_API bool IsNaturalMaskAvailable();
+
+	ANOMALYINJECTOR_API bool IsMeshOwnedByPreLock(const UStaticMeshComponent* Component);
+
+	ANOMALYINJECTOR_API bool IsComponentRendererOnScreen(UWorld* World, const FAnomalyViewInfo& View,
+		const UStaticMeshComponent* Mesh, float FovInsetDeg, bool& bOutBoundsCentreInView, float& OutHorizontalInsetDeg);
+
+	ANOMALYINJECTOR_API FNaturalClaim ClaimNaturalCandidateForActor(UWorld* World, const AActor* Actor, bool bForceTrigger = false);
+
+	ANOMALYINJECTOR_API void HandOffPostPopHold(UStaticMeshComponent* Mesh, int32 SavedForcedLod, int32 FinestLod);
+
+	ANOMALYINJECTOR_API void NoteCooldown(const UStaticMeshComponent* Mesh);
+
+	ANOMALYINJECTOR_API void BlacklistHidden(const UStaticMeshComponent* Mesh);
+
+	ANOMALYINJECTOR_API void NoteHeldFramePixels(const AActor* Actor, int32 MeasuredPx, bool bBoundsCentreInView);
+
+	ANOMALYINJECTOR_API void ConsumeHeldFramePixels(const AActor* Actor, TArray<FHeldPixelSample>& OutSamples);
 
 	ANOMALYINJECTOR_API void RecordViewSample(UWorld* World);
 

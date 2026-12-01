@@ -417,7 +417,8 @@ bool UAnomalyAutoInjectorSubsystem::TryFireOnce()
 	}
 
 	TArray<TWeakObjectPtr<AActor>> Visible = AnomalyViewport::GetVisibleRenderableActors(World);
-	if (Visible.Num() == 0)
+	const bool bHasLodCandidates = Eligible.Contains(GLodPoppingId) && LodCandidates.Num() > 0;
+	if (Visible.Num() == 0 && !bHasLodCandidates)
 	{
 		LogDraw(Dash, Dash, Dash, Dash, Dash, TEXT("no_visible"));
 		{
@@ -450,7 +451,7 @@ bool UAnomalyAutoInjectorSubsystem::TryFireOnce()
 	});
 
 	TArray<AActor*> Candidates;
-	Candidates.Reserve(Visible.Num());
+	Candidates.Reserve(FMath::Max(Visible.Num(), LodCandidates.Num()));
 	int32 CensusConsulted = 0;
 	int32 CensusFallback = 0;
 	int32 CensusExcluded = 0;
@@ -495,7 +496,10 @@ bool UAnomalyAutoInjectorSubsystem::TryFireOnce()
 					static const FName GTerrainCeilingBlinkId(TEXT("blinking"));
 					const bool bTerrainReadmitted = Opinion.Decision == EAnomalyCensusDecision::ExcludedAboveCeiling
 						&& DrawnId == GTerrainCeilingBlinkId && ReadmitTerrainAboveCeiling(Actor, Opinion.DrawnPct);
-					if (!bTerrainReadmitted && (Opinion.Decision == EAnomalyCensusDecision::ExcludedZero
+					const bool bNaturalLodFloorExempt = (DrawnId == GLodPoppingId)
+						&& AnomalyLodTrigger::IsNaturalModeActive()
+						&& (Opinion.Decision == EAnomalyCensusDecision::ExcludedBelowFloor);
+					if (!bTerrainReadmitted && !bNaturalLodFloorExempt && (Opinion.Decision == EAnomalyCensusDecision::ExcludedZero
 						|| Opinion.Decision == EAnomalyCensusDecision::ExcludedBelowFloor
 						|| Opinion.Decision == EAnomalyCensusDecision::ExcludedAboveCeiling
 						|| Opinion.Decision == EAnomalyCensusDecision::ExcludedTranslucent))

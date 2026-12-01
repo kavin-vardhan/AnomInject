@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "IAnomaly.h"
 #include "AnomalyLodTriggerRule.h"
+#include "AnomalyLodPreLockRule.h"
 
 class AActor;
 class UWorld;
@@ -52,6 +53,7 @@ private:
 		AnomalyLodTriggerRule::FObservation Observation;
 		bool bHoldOpen = false;
 		bool bCapReached = false;
+		bool bBoundsCentreInView = false;
 		float DistanceCm = -1.0f;
 		int32 MinLod = -1;
 	};
@@ -90,6 +92,13 @@ private:
 	bool bHoldOpenAtLastTickEnd = false;
 	bool bLaggedRelease = false;
 	bool bDithered = false;
+	bool bNaturalManaged = false;
+	bool bNaturalSwapThisFrame = false;
+	bool bNaturalSwapEmitted = false;
+	bool bNaturalMaskAvailable = true;
+	FString NaturalOrigin;
+	AnomalyLodPreLockRule::FSettings NaturalSettings;
+	AnomalyLodPreLockRule::FActiveState NaturalState;
 	double ReleasedAtSeconds = -1.0;
 	mutable FTickEndEval Eval;
 	FTickEndEval StoredTickEnd;
