@@ -1025,7 +1025,12 @@ void UAnomalyCaptureSubsystem::Deinitialize()
 		}
 		if (Async->SveCapturer.IsValid())
 		{
+			Async->SveCapturer->SetOwnerView(nullptr, nullptr);
 			Async->SveCapturer->SetActive(false);
+		}
+		if (Async->MaskExtension.IsValid())
+		{
+			Async->MaskExtension->SetOwnerView(nullptr, nullptr);
 		}
 		if (Async->SveExtension.IsValid())
 		{
@@ -3706,9 +3711,15 @@ void UAnomalyCaptureSubsystem::StartRun(const FString& BaseDir, bool bPng, int32
 	}
 	EffectiveOutputHeight = FMath::Max(0, EffectiveOutputHeight);
 
-	const FString Base = CleanBaseDir.IsEmpty()
-		? FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("AnomalyCaptures"))
-		: CleanBaseDir;
+	const FString ConfiguredBase = CleanBaseDir.IsEmpty() ? AnomalyDefaults::GetDefaultCaptureOutputDir() : FString();
+	const FString Base = !CleanBaseDir.IsEmpty()
+		? CleanBaseDir
+		: (!ConfiguredBase.IsEmpty() ? ConfiguredBase : FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("AnomalyCaptures")));
+	UE_LOG(LogAnomalyCapture, Log,
+		TEXT("Capture: output base dir = '%s' (source=%s; default=%s)."),
+		*Base,
+		!CleanBaseDir.IsEmpty() ? TEXT("argument") : (!ConfiguredBase.IsEmpty() ? TEXT("default_setting") : TEXT("project_saved")),
+		*AnomalyDefaults::DescribeDefaultCaptureOutputDir());
 	const FString Stamp = FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S"));
 	const FString BaseId = FString::Printf(TEXT("session_%s"), *Stamp);
 	SessionId = BaseId;
@@ -3827,9 +3838,20 @@ void UAnomalyCaptureSubsystem::StartRun(const FString& BaseDir, bool bPng, int32
 
 	if (bSveCapture && Async.IsValid() && Async->SveCapturer.IsValid())
 	{
+		UGameViewportClient* OwnerGV = World ? World->GetGameViewport() : nullptr;
+		const FRenderTarget* OwnerTarget = (OwnerGV && OwnerGV->Viewport)
+			? static_cast<const FRenderTarget*>(OwnerGV->Viewport) : nullptr;
 		AnomalySveKeyRing::Reset();
 		Async->SveCapturer->Reset();
+		Async->SveCapturer->SetOwnerView(World ? World->Scene : nullptr, OwnerTarget);
 		Async->SveCapturer->SetActive(true);
+	}
+	if (Async.IsValid() && Async->MaskExtension.IsValid())
+	{
+		UGameViewportClient* OwnerGV = World ? World->GetGameViewport() : nullptr;
+		const FRenderTarget* OwnerTarget = (OwnerGV && OwnerGV->Viewport)
+			? static_cast<const FRenderTarget*>(OwnerGV->Viewport) : nullptr;
+		Async->MaskExtension->SetOwnerView(World ? World->Scene : nullptr, OwnerTarget);
 	}
 
 	if (Async.IsValid() && Async->Capturer.IsValid())
@@ -5816,6 +5838,14 @@ void UAnomalyCaptureSubsystem::CaptureCurrentFrame(uint8 FrameRole)
 			Async->PendingSnapshots.Add(RequestId, MoveTemp(Snap));
 			if (bUseSve)
 			{
+				UGameViewportClient* ArmGV = World ? World->GetGameViewport() : nullptr;
+				const FRenderTarget* ArmOwnerTarget = (ArmGV && ArmGV->Viewport)
+					? static_cast<const FRenderTarget*>(ArmGV->Viewport) : nullptr;
+				Async->SveCapturer->SetOwnerView(World ? World->Scene : nullptr, ArmOwnerTarget);
+				if (Async->MaskExtension.IsValid())
+				{
+					Async->MaskExtension->SetOwnerView(World ? World->Scene : nullptr, ArmOwnerTarget);
+				}
 				if (Async->ChangeStage.IsValid() && Async->ChangeStage->Gate(2, SessionFrameIndex))
 				{
 					NoteDroppedSession(SessionFrameIndex, TEXT("bench_gate"));
@@ -10528,7 +10558,12 @@ void UAnomalyCaptureSubsystem::FinishRun(bool bLogLine)
 
 	if (Async.IsValid() && Async->SveCapturer.IsValid())
 	{
+		Async->SveCapturer->SetOwnerView(nullptr, nullptr);
 		Async->SveCapturer->SetActive(false);
+	}
+	if (Async.IsValid() && Async->MaskExtension.IsValid())
+	{
+		Async->MaskExtension->SetOwnerView(nullptr, nullptr);
 	}
 
 	bRunBegun = false;

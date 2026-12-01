@@ -53,7 +53,7 @@ class ANOMALYINJECTOR_API UAnomalyAutoInjectorSubsystem : public UTickableWorldS
 	GENERATED_BODY()
 
 public:
-	static constexpr int32 NumPoolKeys = 9;
+	static constexpr int32 NumPoolKeys = 8;
 
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
