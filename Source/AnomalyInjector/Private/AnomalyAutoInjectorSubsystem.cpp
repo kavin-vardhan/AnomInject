@@ -500,7 +500,7 @@ bool UAnomalyAutoInjectorSubsystem::TryFireOnce()
 					const bool bTerrainReadmitted = Opinion.Decision == EAnomalyCensusDecision::ExcludedAboveCeiling
 						&& DrawnId == GTerrainCeilingBlinkId && ReadmitTerrainAboveCeiling(Actor, Opinion.DrawnPct);
 					const bool bNaturalLodFloorExempt = (DrawnId == GLodPoppingId)
-						&& AnomalyLodTrigger::IsNaturalModeActive()
+						&& AnomalyLodTrigger::IsNaturalModeActive(World)
 						&& (Opinion.Decision == EAnomalyCensusDecision::ExcludedBelowFloor);
 					if (!bTerrainReadmitted && !bNaturalLodFloorExempt && (Opinion.Decision == EAnomalyCensusDecision::ExcludedZero
 						|| Opinion.Decision == EAnomalyCensusDecision::ExcludedBelowFloor

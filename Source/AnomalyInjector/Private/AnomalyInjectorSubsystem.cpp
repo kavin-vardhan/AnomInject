@@ -330,6 +330,7 @@ void UAnomalyInjectorSubsystem::Deinitialize()
 	AnomalyTexCorrupt::EndWarmDraw();
 	TexCorruptStrongRefs.Reset();
 	TrailProvider.Reset();
+	AnomalyLodTrigger::OnWorldTeardown(GetWorld());
 
 	Super::Deinitialize();
 }

@@ -357,7 +357,7 @@ bool FAnomaly_LodPopping::Apply(UWorld* World, const TArray<FString>& Args)
 bool FAnomaly_LodPopping::ApplySpatial(UWorld* World, const FString& Substring, AnomalyLodTriggerRule::EMode Requested)
 {
 	using namespace AnomalyLodTriggerRule;
-	if (AnomalyLodTrigger::GetCaptureRenderRecord() == AnomalyLodTrigger::ECaptureRenderRecord::Unavailable)
+	if (AnomalyLodTrigger::GetCaptureRenderRecord(World) == AnomalyLodTrigger::ECaptureRenderRecord::Unavailable)
 	{
 		LastRefusal = TEXT("render_record_unavailable");
 		UE_LOG(LogAnomaly, Warning,
@@ -374,7 +374,7 @@ bool FAnomaly_LodPopping::ApplySpatial(UWorld* World, const FString& Substring, 
 		return false;
 	}
 
-	if (AnomalyLodTrigger::IsNaturalModeActive())
+	if (AnomalyLodTrigger::IsNaturalModeActive(World))
 	{
 		AActor* TargetActor = nullptr;
 		for (const TWeakObjectPtr<UMeshComponent>& Weak : Meshes)
@@ -398,7 +398,7 @@ bool FAnomaly_LodPopping::ApplySpatial(UWorld* World, const FString& Substring, 
 				bNaturalManaged = true;
 				bNaturalSwapThisFrame = false;
 				bNaturalSwapEmitted = false;
-				bNaturalMaskAvailable = AnomalyLodTrigger::IsNaturalMaskAvailable();
+				bNaturalMaskAvailable = AnomalyLodTrigger::IsNaturalMaskAvailable(World);
 				NaturalSettings = AnomalyLodTrigger::GetNaturalSettings();
 				NaturalState = AnomalyLodPreLockRule::FActiveState();
 				NaturalState.bHeld = true;
@@ -781,7 +781,7 @@ void FAnomaly_LodPopping::Tick(float DeltaSeconds)
 			if (NaturalState.bHeld)
 			{
 				TArray<AnomalyLodTrigger::FHeldPixelSample> Samples;
-				AnomalyLodTrigger::ConsumeHeldFramePixels(AppliedFrame, Samples);
+				AnomalyLodTrigger::ConsumeHeldFramePixels(WorldRef.Get(), AppliedFrame, Samples);
 				for (const AnomalyLodTrigger::FHeldPixelSample& S : Samples)
 				{
 					AnomalyLodPreLockRule::StepActiveMeasuredPixels(NaturalState, S.MeasuredPx, S.bBoundsCentreInView, NaturalSettings);
@@ -1159,11 +1159,15 @@ void FAnomaly_LodPopping::OnTargetLost(AActor* Actor, bool bWorldEnding)
 
 void FAnomaly_LodPopping::OnWorldTeardown()
 {
+	UWorld* OwnWorld = WorldRef.Get();
 	if (bActive)
 	{
 		Revert();
 	}
-	AnomalyLodTrigger::EndNaturalCaptureSession();
+	if (OwnWorld)
+	{
+		AnomalyLodTrigger::EndNaturalCaptureSession(OwnWorld, TEXT("world_teardown"), true);
+	}
 }
 
 #if !UE_BUILD_SHIPPING

@@ -62,9 +62,9 @@ namespace AnomalyLodTrigger
 
 	enum class ECaptureRenderRecord : uint8 { Unknown = 0, Available = 1, Unavailable = 2 };
 
-	ANOMALYINJECTOR_API void SetCaptureRenderRecord(ECaptureRenderRecord State);
+	ANOMALYINJECTOR_API void SetCaptureRenderRecord(UWorld* World, ECaptureRenderRecord State);
 
-	ANOMALYINJECTOR_API ECaptureRenderRecord GetCaptureRenderRecord();
+	ANOMALYINJECTOR_API ECaptureRenderRecord GetCaptureRenderRecord(UWorld* World);
 
 	struct FPredictStats
 	{
@@ -74,9 +74,11 @@ namespace AnomalyLodTrigger
 		double MsMax = 0.0;
 	};
 
-	ANOMALYINJECTOR_API void ResetPredictStats();
+	ANOMALYINJECTOR_API void ResetPredictStats(UWorld* World);
 
-	ANOMALYINJECTOR_API FPredictStats GetPredictStats();
+	ANOMALYINJECTOR_API FPredictStats GetPredictStats(UWorld* World);
+
+	ANOMALYINJECTOR_API int32 GetNaturalEarlyEnds(UWorld* World);
 
 	ANOMALYINJECTOR_API AnomalyLodTriggerRule::FSettings GetSettings();
 
@@ -84,11 +86,13 @@ namespace AnomalyLodTrigger
 
 	ANOMALYINJECTOR_API void BeginNaturalCaptureSession(UWorld* World, bool bEnableNaturalMode, bool bMaskAvailable = true);
 
-	ANOMALYINJECTOR_API void EndNaturalCaptureSession();
+	ANOMALYINJECTOR_API void EndNaturalCaptureSession(UWorld* World, const TCHAR* Reason = TEXT("run_stop"), bool bEarly = false);
 
-	ANOMALYINJECTOR_API bool IsNaturalModeActive();
+	ANOMALYINJECTOR_API void OnWorldTeardown(UWorld* World);
 
-	ANOMALYINJECTOR_API bool IsNaturalMaskAvailable();
+	ANOMALYINJECTOR_API bool IsNaturalModeActive(UWorld* World);
+
+	ANOMALYINJECTOR_API bool IsNaturalMaskAvailable(UWorld* World);
 
 	ANOMALYINJECTOR_API bool IsMeshOwnedByPreLock(const UStaticMeshComponent* Component);
 
@@ -103,9 +107,9 @@ namespace AnomalyLodTrigger
 
 	ANOMALYINJECTOR_API void BlacklistHidden(const UStaticMeshComponent* Mesh);
 
-	ANOMALYINJECTOR_API void NoteHeldFramePixels(uint64 FireStartFrame, int32 MeasuredPx, bool bBoundsCentreInView);
+	ANOMALYINJECTOR_API void NoteHeldFramePixels(UWorld* World, uint64 FireStartFrame, int32 MeasuredPx, bool bBoundsCentreInView);
 
-	ANOMALYINJECTOR_API void ConsumeHeldFramePixels(uint64 FireStartFrame, TArray<FHeldPixelSample>& OutSamples);
+	ANOMALYINJECTOR_API void ConsumeHeldFramePixels(UWorld* World, uint64 FireStartFrame, TArray<FHeldPixelSample>& OutSamples);
 
 	ANOMALYINJECTOR_API void RecordViewSample(UWorld* World);
 

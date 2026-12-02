@@ -1014,7 +1014,7 @@ void UAnomalyCaptureSubsystem::Deinitialize()
 		AnomalyViewport::SetPollRadius(SavedNaturalLodPollRadius);
 		bNaturalLodPollOverridden = false;
 	}
-	AnomalyLodTrigger::EndNaturalCaptureSession();
+	AnomalyLodTrigger::EndNaturalCaptureSession(GetWorld(), TEXT("capture_deinit"), bRunning);
 	PreviewTee.Reset();
 	if (Async.IsValid())
 	{
@@ -1251,7 +1251,7 @@ void UAnomalyCaptureSubsystem::Tick(float DeltaTime)
 			}
 			CaptureCurrentFrame();
 			--PhaseFramesLeft;
-			if (PhaseFramesLeft > 0 && AnomalyLodTrigger::IsNaturalModeActive() && !BurstHoldsEventOpen())
+			if (PhaseFramesLeft > 0 && AnomalyLodTrigger::IsNaturalModeActive(GetWorld()) && !BurstHoldsEventOpen())
 			{
 				if (const UAnomalyAutoInjectorSubsystem* Auto = ResolveAuto())
 				{
@@ -3932,7 +3932,7 @@ void UAnomalyCaptureSubsystem::StartRun(const FString& BaseDir, bool bPng, int32
 	DeferredOnsetClockFrames = 0;
 	bDeferredOnsetClockRestarted = false;
 	DeferredOnsetClockRestarts = 0;
-	AnomalyLodTrigger::ResetPredictStats();
+	AnomalyLodTrigger::ResetPredictStats(GetWorld());
 	bPositivesExtending = false;
 	PositivesExtensionFramesThisBurst = 0;
 	LodWindowExtensionFrames = 0;
@@ -4547,7 +4547,7 @@ void UAnomalyCaptureSubsystem::BeginActualRun()
 		TEXT("visibly wrong target holds the positive window open up to the hold cap, and periodic is bench-only. Render record: %s."),
 		*AnomalyDefaults::DescribeLodTriggerSettings(), AnomalyDefaults::GetLodPoppingMinCoveragePct(),
 		(bAsyncCapture && bSveCapture) ? TEXT("available (SVE path)") : TEXT("UNAVAILABLE (backbuffer or sync path) - spatial lod_popping fires are refused render_record_unavailable"));
-	AnomalyLodTrigger::SetCaptureRenderRecord((bAsyncCapture && bSveCapture)
+	AnomalyLodTrigger::SetCaptureRenderRecord(GetWorld(), (bAsyncCapture && bSveCapture)
 		? AnomalyLodTrigger::ECaptureRenderRecord::Available : AnomalyLodTrigger::ECaptureRenderRecord::Unavailable);
 	{
 		static const FName GLodPoppingId(TEXT("lod_popping"));
@@ -5230,7 +5230,7 @@ void UAnomalyCaptureSubsystem::ProcessCompletedFrames()
 				{
 					const int32 Px = Snap->TargetPixels.IsValidIndex(i)
 						? Snap->TargetPixels[i] : AnomalyLabel::GTargetPixelsUnmeasured;
-					AnomalyLodTrigger::NoteHeldFramePixels(Snap->Fires[i].StartFrame, Px, bCentreInView);
+					AnomalyLodTrigger::NoteHeldFramePixels(GetWorld(), Snap->Fires[i].StartFrame, Px, bCentreInView);
 				}
 			}
 			if (bTargetMaskEffective)
@@ -5750,7 +5750,7 @@ void UAnomalyCaptureSubsystem::BeginFire()
 		: false;
 	if (!bFired)
 	{
-		if (AnomalyLodTrigger::IsNaturalModeActive() && (!Auto || Auto->GetLiveFireCount() == 0))
+		if (AnomalyLodTrigger::IsNaturalModeActive(GetWorld()) && (!Auto || Auto->GetLiveFireCount() == 0))
 		{
 			Phase = ECapturePhase::LeadIn;
 			PhaseFramesLeft = 1;
@@ -9591,13 +9591,13 @@ void UAnomalyCaptureSubsystem::FinishRun(bool bLogLine)
 
 		RevertSessionGlobals();
 		AnomalyDefaults::ReleaseLodAllowSkeletalLatch();
-		AnomalyLodTrigger::EndNaturalCaptureSession();
+		AnomalyLodTrigger::EndNaturalCaptureSession(GetWorld(), bDeinitializing ? TEXT("world_teardown") : TEXT("run_stop"), bDeinitializing);
 		if (bNaturalLodPollOverridden)
 		{
 			AnomalyViewport::SetPollRadius(SavedNaturalLodPollRadius);
 			bNaturalLodPollOverridden = false;
 		}
-		AnomalyLodTrigger::SetCaptureRenderRecord(AnomalyLodTrigger::ECaptureRenderRecord::Unknown);
+		AnomalyLodTrigger::SetCaptureRenderRecord(GetWorld(), AnomalyLodTrigger::ECaptureRenderRecord::Unknown);
 
 		ComputeRunPacing();
 
@@ -10387,12 +10387,13 @@ void UAnomalyCaptureSubsystem::FinishRun(bool bLogLine)
 		LodReport.WindowExtensionFrames = LodWindowExtensionFrames;
 		LodReport.ArmClockRestarts = DeferredOnsetClockRestarts;
 		{
-			const AnomalyLodTrigger::FPredictStats Predict = AnomalyLodTrigger::GetPredictStats();
+			const AnomalyLodTrigger::FPredictStats Predict = AnomalyLodTrigger::GetPredictStats(GetWorld());
 			LodReport.PredictCalls = Predict.Calls;
 			LodReport.PredictCandidates = Predict.Candidates;
 			LodReport.PredictMsMean = Predict.Calls > 0 ? Predict.MsTotal / Predict.Calls : 0.0;
 			LodReport.PredictMsMax = Predict.MsMax;
-			LodReport.bAny = LodReport.bAny || Predict.Calls > 0;
+			LodReport.NaturalEarlyEnds = AnomalyLodTrigger::GetNaturalEarlyEnds(GetWorld());
+			LodReport.bAny = LodReport.bAny || Predict.Calls > 0 || LodReport.NaturalEarlyEnds > 0;
 		}
 		LodReport.RenderCheckedFrames = LodRenderCheckedFrames;
 		LodReport.RenderMismatchFrames = LodRenderMismatchFrames;

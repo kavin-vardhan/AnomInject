@@ -366,4 +366,33 @@ namespace AnomalyLodPreLockRule
 		}
 		return MeasuredPx < LabelMinPx;
 	}
+
+	enum class EWorldTickAction : unsigned char
+	{
+		IgnoreOtherWorld = 0,
+		TickOwnSession = 1,
+		PruneStaleSession = 2
+	};
+
+	inline EWorldTickAction DecideWorldSessionTick(bool bSessionActive, bool bSessionWorldValid, bool bCallingWorldMatches)
+	{
+		if (!bSessionActive)
+		{
+			return EWorldTickAction::IgnoreOtherWorld;
+		}
+		if (!bSessionWorldValid)
+		{
+			return EWorldTickAction::PruneStaleSession;
+		}
+		return bCallingWorldMatches ? EWorldTickAction::TickOwnSession : EWorldTickAction::IgnoreOtherWorld;
+	}
+
+	inline bool ShouldEndSessionOnTeardown(bool bSessionActive, bool bSessionWorldValid, bool bTeardownWorldMatches)
+	{
+		if (!bSessionActive)
+		{
+			return false;
+		}
+		return !bSessionWorldValid || bTeardownWorldMatches;
+	}
 }

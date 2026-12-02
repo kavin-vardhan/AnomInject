@@ -239,6 +239,17 @@ int main()
 		Check(!ShouldMarkUnseen(true, 10, 0), "min px 0 disables unseen rule");
 	}
 
+	{
+		Check(DecideWorldSessionTick(true, true, true) == EWorldTickAction::TickOwnSession, "single world ticks its own active session");
+		Check(DecideWorldSessionTick(true, true, false) == EWorldTickAction::IgnoreOtherWorld, "server world tick ignores client active session (R1/R3)");
+		Check(DecideWorldSessionTick(false, true, true) == EWorldTickAction::IgnoreOtherWorld, "inactive session ignored");
+		Check(DecideWorldSessionTick(true, false, false) == EWorldTickAction::PruneStaleSession, "stale GC'd world pruned");
+		Check(!ShouldEndSessionOnTeardown(true, true, false), "other world teardown does not end active client session (R1/R3)");
+		Check(ShouldEndSessionOnTeardown(true, true, true), "own world teardown ends its own active session");
+		Check(ShouldEndSessionOnTeardown(true, false, false), "invalid world ends stale session on teardown");
+		Check(!ShouldEndSessionOnTeardown(false, true, true), "inactive session needs no teardown end");
+	}
+
 	std::printf("lod_prelock_selftest: %d checks, %d failures\n", GChecks, GFails);
 	return GFails == 0 ? 0 : 1;
 }

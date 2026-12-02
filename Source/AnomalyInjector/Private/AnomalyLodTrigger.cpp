@@ -90,34 +90,165 @@ namespace
 		TMap<uint64, TArray<AnomalyLodTrigger::FHeldPixelSample>> HeldPixelsByFire;
 	};
 
-	AnomalyLodTrigger::ECaptureRenderRecord GRenderRecord = AnomalyLodTrigger::ECaptureRenderRecord::Unknown;
-	AnomalyLodTrigger::FPredictStats GPredictStats;
-
-	FNaturalSession& Natural()
+	struct FWorldNaturalState
 	{
-		static FNaturalSession Instance;
-		return Instance;
+		FNaturalSession Session;
+		int32 EarlyEnds = 0;
+	};
+
+	TMap<FObjectKey, FWorldNaturalState>& NaturalStates()
+	{
+		static TMap<FObjectKey, FWorldNaturalState> Map;
+		return Map;
+	}
+
+	TMap<FObjectKey, FViewRing>& ViewRings()
+	{
+		static TMap<FObjectKey, FViewRing> Map;
+		return Map;
+	}
+
+	TMap<FObjectKey, AnomalyLodTrigger::ECaptureRenderRecord>& RenderRecords()
+	{
+		static TMap<FObjectKey, AnomalyLodTrigger::ECaptureRenderRecord> Map;
+		return Map;
+	}
+
+	TMap<FObjectKey, AnomalyLodTrigger::FPredictStats>& PredictStatsByWorld()
+	{
+		static TMap<FObjectKey, AnomalyLodTrigger::FPredictStats> Map;
+		return Map;
+	}
+
+	FString DescribeWorldName(const UWorld* World)
+	{
+		if (!World)
+		{
+			return FString(TEXT("<null>"));
+		}
+		const TCHAR* Net = TEXT("standalone");
+		switch (World->GetNetMode())
+		{
+			case NM_DedicatedServer: Net = TEXT("dedicated_server"); break;
+			case NM_ListenServer: Net = TEXT("listen_server"); break;
+			case NM_Client: Net = TEXT("client"); break;
+			default: break;
+		}
+		return FString::Printf(TEXT("%s(%s)"), *World->GetName(), Net);
+	}
+
+	void RestoreAndClearNaturalSession(FNaturalSession& NS, const FString& WorldLabel, const TCHAR* Reason, bool bEarly, int32* OutEarlyEnds)
+	{
+		int32 RestoredPreLock = 0;
+		int32 RestoredPostPop = 0;
+		for (const FPreLockEntry& E : NS.PreLockPool)
+		{
+			if (UStaticMeshComponent* Mesh = E.Mesh.Get())
+			{
+				if (Mesh->ForcedLodModel != E.SavedForcedLod)
+				{
+					Mesh->SetForcedLodModel(E.SavedForcedLod);
+					++RestoredPreLock;
+				}
+			}
+		}
+		for (const FPostPopEntry& E : NS.PostPopHolds)
+		{
+			if (UStaticMeshComponent* Mesh = E.Mesh.Get())
+			{
+				if (Mesh->ForcedLodModel != E.SavedForcedLod)
+				{
+					Mesh->SetForcedLodModel(E.SavedForcedLod);
+					++RestoredPostPop;
+				}
+			}
+		}
+		const bool bWasActive = NS.bActive;
+		if (bWasActive && bEarly && OutEarlyEnds)
+		{
+			++(*OutEarlyEnds);
+		}
+		if (bWasActive || RestoredPreLock > 0 || RestoredPostPop > 0)
+		{
+			UE_LOG(LogAnomaly, Log,
+				TEXT("lod_popping(natural): SESSION ENDED world='%s' reason=%s early=%d restored_prelock=%d restored_postpop=%d."),
+				*WorldLabel, Reason ? Reason : TEXT("unknown"), (bWasActive && bEarly) ? 1 : 0, RestoredPreLock, RestoredPostPop);
+		}
+		NS = FNaturalSession();
+	}
+
+	void PruneStaleWorlds()
+	{
+		TArray<FObjectKey> DeadRings;
+		for (const TPair<FObjectKey, FViewRing>& KV : ViewRings())
+		{
+			if (!KV.Value.World.IsValid())
+			{
+				DeadRings.Add(KV.Key);
+			}
+		}
+		for (const FObjectKey& K : DeadRings)
+		{
+			ViewRings().Remove(K);
+		}
+
+		TArray<FObjectKey> DeadSessions;
+		for (TPair<FObjectKey, FWorldNaturalState>& KV : NaturalStates())
+		{
+			const AnomalyLodPreLockRule::EWorldTickAction Act =
+				AnomalyLodPreLockRule::DecideWorldSessionTick(KV.Value.Session.bActive, KV.Value.Session.World.IsValid(), false);
+			if (Act == AnomalyLodPreLockRule::EWorldTickAction::PruneStaleSession)
+			{
+				RestoreAndClearNaturalSession(KV.Value.Session, TEXT("<stale_world>"), TEXT("world_gc"), true, &KV.Value.EarlyEnds);
+				DeadSessions.Add(KV.Key);
+			}
+			else if (!KV.Value.Session.bActive && !KV.Value.Session.World.IsValid())
+			{
+				DeadSessions.Add(KV.Key);
+			}
+		}
+		for (const FObjectKey& K : DeadSessions)
+		{
+			NaturalStates().Remove(K);
+			RenderRecords().Remove(K);
+			PredictStatsByWorld().Remove(K);
+		}
+	}
+
+	FNaturalSession* FindActiveNaturalSession(UWorld* World)
+	{
+		if (!World)
+		{
+			return nullptr;
+		}
+		FWorldNaturalState* State = NaturalStates().Find(FObjectKey(World));
+		if (!State || !State->Session.bActive || State->Session.World.Get() != World)
+		{
+			return nullptr;
+		}
+		return &State->Session;
 	}
 
 	struct FPredictTimer
 	{
+		FObjectKey WorldKey;
 		double Start = FPlatformTime::Seconds();
 		int32 Candidates = 0;
+		explicit FPredictTimer(UWorld* World) : WorldKey(World) {}
 		~FPredictTimer()
 		{
+			if (!WorldKey.ResolveObjectPtr())
+			{
+				return;
+			}
 			const double Ms = (FPlatformTime::Seconds() - Start) * 1000.0;
-			++GPredictStats.Calls;
-			GPredictStats.Candidates += Candidates;
-			GPredictStats.MsTotal += Ms;
-			GPredictStats.MsMax = FMath::Max(GPredictStats.MsMax, Ms);
+			AnomalyLodTrigger::FPredictStats& Stats = PredictStatsByWorld().FindOrAdd(WorldKey);
+			++Stats.Calls;
+			Stats.Candidates += Candidates;
+			Stats.MsTotal += Ms;
+			Stats.MsMax = FMath::Max(Stats.MsMax, Ms);
 		}
 	};
-
-	FViewRing& Ring()
-	{
-		static FViewRing Instance;
-		return Instance;
-	}
 
 	float CoveragePctFromRect(const FVector2D& Min, const FVector2D& Max)
 	{
@@ -538,7 +669,7 @@ namespace
 		}
 	}
 
-	const char* EvaluateEntryPromotion(UWorld* World, const FAnomalyViewInfo& View, const AnomalyLod::FLodViewScope& Scope,
+	const char* EvaluateEntryPromotion(UWorld* World, const FNaturalSession& NS, const FAnomalyViewInfo& View, const AnomalyLod::FLodViewScope& Scope,
 		const AnomalyLodTrigger::FMotion& Motion, const UAnomalyAutoInjectorSubsystem* Auto,
 		const UStaticMeshComponent* Mesh, const FObjectKey& Key, int32 CoarsestLod, int32 CoarsestTris,
 		const int32 (&Triangles)[AnomalyLod::MaxLodEntries], bool bWasOffScreen, bool bForceTrigger,
@@ -555,7 +686,6 @@ namespace
 		{
 			return "target_hidden";
 		}
-		const FNaturalSession& NS = Natural();
 		bool bCentreInView = false;
 		float InsetDeg = -180.0f;
 		ComputeBoundsViewAngles(View, Mesh, bCentreInView, InsetDeg);
@@ -633,16 +763,28 @@ namespace
 
 	void TickNaturalSessionInternal(UWorld* World)
 	{
-		FNaturalSession& NS = Natural();
-		if (!NS.bActive)
+		PruneStaleWorlds();
+		if (!World)
 		{
 			return;
 		}
-		if (!World || NS.World.Get() != World)
+		FWorldNaturalState* State = NaturalStates().Find(FObjectKey(World));
+		if (!State)
 		{
-			AnomalyLodTrigger::EndNaturalCaptureSession();
 			return;
 		}
+		const AnomalyLodPreLockRule::EWorldTickAction Act = AnomalyLodPreLockRule::DecideWorldSessionTick(
+			State->Session.bActive, State->Session.World.IsValid(), State->Session.World.Get() == World);
+		if (Act == AnomalyLodPreLockRule::EWorldTickAction::PruneStaleSession)
+		{
+			RestoreAndClearNaturalSession(State->Session, DescribeWorldName(World), TEXT("world_stale"), true, &State->EarlyEnds);
+			return;
+		}
+		if (Act != AnomalyLodPreLockRule::EWorldTickAction::TickOwnSession)
+		{
+			return;
+		}
+		FNaturalSession& NS = State->Session;
 		FAnomalyViewInfo View;
 		if (!AnomalyViewport::GetActiveViewInfo(World, View) || !View.bValid)
 		{
@@ -669,24 +811,66 @@ namespace
 	}
 }
 
-void AnomalyLodTrigger::ResetPredictStats()
+void AnomalyLodTrigger::ResetPredictStats(UWorld* World)
 {
-	GPredictStats = FPredictStats();
+	if (!World)
+	{
+		return;
+	}
+	const FObjectKey Key(World);
+	PredictStatsByWorld().FindOrAdd(Key) = FPredictStats();
+	if (FWorldNaturalState* State = NaturalStates().Find(Key))
+	{
+		State->EarlyEnds = 0;
+	}
 }
 
-AnomalyLodTrigger::FPredictStats AnomalyLodTrigger::GetPredictStats()
+AnomalyLodTrigger::FPredictStats AnomalyLodTrigger::GetPredictStats(UWorld* World)
 {
-	return GPredictStats;
+	if (!World)
+	{
+		return FPredictStats();
+	}
+	if (const FPredictStats* Stats = PredictStatsByWorld().Find(FObjectKey(World)))
+	{
+		return *Stats;
+	}
+	return FPredictStats();
 }
 
-void AnomalyLodTrigger::SetCaptureRenderRecord(ECaptureRenderRecord State)
+int32 AnomalyLodTrigger::GetNaturalEarlyEnds(UWorld* World)
 {
-	GRenderRecord = State;
+	if (!World)
+	{
+		return 0;
+	}
+	if (const FWorldNaturalState* State = NaturalStates().Find(FObjectKey(World)))
+	{
+		return State->EarlyEnds;
+	}
+	return 0;
 }
 
-AnomalyLodTrigger::ECaptureRenderRecord AnomalyLodTrigger::GetCaptureRenderRecord()
+void AnomalyLodTrigger::SetCaptureRenderRecord(UWorld* World, ECaptureRenderRecord State)
 {
-	return GRenderRecord;
+	if (!World)
+	{
+		return;
+	}
+	RenderRecords().FindOrAdd(FObjectKey(World)) = State;
+}
+
+AnomalyLodTrigger::ECaptureRenderRecord AnomalyLodTrigger::GetCaptureRenderRecord(UWorld* World)
+{
+	if (!World)
+	{
+		return ECaptureRenderRecord::Unknown;
+	}
+	if (const ECaptureRenderRecord* Found = RenderRecords().Find(FObjectKey(World)))
+	{
+		return *Found;
+	}
+	return ECaptureRenderRecord::Unknown;
 }
 
 AnomalyLodTriggerRule::FSettings AnomalyLodTrigger::GetSettings()
@@ -724,12 +908,27 @@ AnomalyLodPreLockRule::FSettings AnomalyLodTrigger::GetNaturalSettings()
 
 void AnomalyLodTrigger::BeginNaturalCaptureSession(UWorld* World, bool bEnableNaturalMode, bool bMaskAvailable)
 {
-	EndNaturalCaptureSession();
-	if (!World || !bEnableNaturalMode)
+	PruneStaleWorlds();
+	if (!World)
 	{
 		return;
 	}
-	FNaturalSession& NS = Natural();
+	const FObjectKey Key(World);
+	if (FWorldNaturalState* Existing = NaturalStates().Find(Key))
+	{
+		if (Existing->Session.bActive)
+		{
+			RestoreAndClearNaturalSession(Existing->Session, DescribeWorldName(World), TEXT("restarted_same_world"), false, &Existing->EarlyEnds);
+		}
+	}
+	if (!bEnableNaturalMode)
+	{
+		return;
+	}
+	FWorldNaturalState& State = NaturalStates().FindOrAdd(Key);
+	State.EarlyEnds = 0;
+	FNaturalSession& NS = State.Session;
+	NS = FNaturalSession();
 	NS.bActive = true;
 	NS.bMaskAvailable = bMaskAvailable;
 	NS.World = World;
@@ -744,55 +943,62 @@ void AnomalyLodTrigger::BeginNaturalCaptureSession(UWorld* World, bool bEnableNa
 		ReplenishPreLockPool(World, NS, View, Scope, 1.0f / 30.0f, S, true);
 	}
 	UE_LOG(LogAnomaly, Log,
-		TEXT("lod_popping(natural): SESSION STARTED candidates=%d preLocked=%d hold=%d dist=[%.0f..%.0f]cm preLockDist=%.0fcm labelMinPx=%d allowVisibleDrop=%d."),
-		NS.Candidates.Num(), NS.PreLockPool.Num(), S.HoldFrames, S.MinDistCm, S.MaxDistCm, S.PreLockMinDistCm,
+		TEXT("lod_popping(natural): SESSION STARTED world='%s' candidates=%d preLocked=%d hold=%d dist=[%.0f..%.0f]cm preLockDist=%.0fcm labelMinPx=%d allowVisibleDrop=%d."),
+		*DescribeWorldName(World), NS.Candidates.Num(), NS.PreLockPool.Num(), S.HoldFrames, S.MinDistCm, S.MaxDistCm, S.PreLockMinDistCm,
 		S.LabelMinPx, S.bAllowVisibleDrop ? 1 : 0);
 }
 
-void AnomalyLodTrigger::EndNaturalCaptureSession()
+void AnomalyLodTrigger::EndNaturalCaptureSession(UWorld* World, const TCHAR* Reason, bool bEarly)
 {
-	FNaturalSession& NS = Natural();
-	int32 RestoredPreLock = 0;
-	int32 RestoredPostPop = 0;
-	for (const FPreLockEntry& E : NS.PreLockPool)
+	PruneStaleWorlds();
+	if (!World)
 	{
-		if (UStaticMeshComponent* Mesh = E.Mesh.Get())
-		{
-			if (Mesh->ForcedLodModel != E.SavedForcedLod)
-			{
-				Mesh->SetForcedLodModel(E.SavedForcedLod);
-				++RestoredPreLock;
-			}
-		}
+		return;
 	}
-	for (const FPostPopEntry& E : NS.PostPopHolds)
+	FWorldNaturalState* State = NaturalStates().Find(FObjectKey(World));
+	if (!State)
 	{
-		if (UStaticMeshComponent* Mesh = E.Mesh.Get())
-		{
-			if (Mesh->ForcedLodModel != E.SavedForcedLod)
-			{
-				Mesh->SetForcedLodModel(E.SavedForcedLod);
-				++RestoredPostPop;
-			}
-		}
+		return;
 	}
-	if (NS.bActive || RestoredPreLock > 0 || RestoredPostPop > 0)
+	const bool bMatches = State->Session.World.Get() == World;
+	if (AnomalyLodPreLockRule::ShouldEndSessionOnTeardown(State->Session.bActive, State->Session.World.IsValid(), bMatches)
+		|| State->Session.PreLockPool.Num() > 0 || State->Session.PostPopHolds.Num() > 0)
 	{
-		UE_LOG(LogAnomaly, Log,
-			TEXT("lod_popping(natural): SESSION ENDED restored_prelock=%d restored_postpop=%d."),
-			RestoredPreLock, RestoredPostPop);
+		RestoreAndClearNaturalSession(State->Session, DescribeWorldName(World), Reason ? Reason : TEXT("run_stop"), bEarly, &State->EarlyEnds);
 	}
-	NS = FNaturalSession();
 }
 
-bool AnomalyLodTrigger::IsNaturalModeActive()
+void AnomalyLodTrigger::OnWorldTeardown(UWorld* World)
 {
-	return Natural().bActive;
+	if (!World)
+	{
+		PruneStaleWorlds();
+		return;
+	}
+	const FObjectKey Key(World);
+	if (FWorldNaturalState* State = NaturalStates().Find(Key))
+	{
+		if (State->Session.bActive || State->Session.PreLockPool.Num() > 0 || State->Session.PostPopHolds.Num() > 0)
+		{
+			RestoreAndClearNaturalSession(State->Session, DescribeWorldName(World), TEXT("world_teardown"), true, &State->EarlyEnds);
+		}
+		NaturalStates().Remove(Key);
+	}
+	ViewRings().Remove(Key);
+	RenderRecords().Remove(Key);
+	PredictStatsByWorld().Remove(Key);
+	PruneStaleWorlds();
 }
 
-bool AnomalyLodTrigger::IsNaturalMaskAvailable()
+bool AnomalyLodTrigger::IsNaturalModeActive(UWorld* World)
 {
-	return Natural().bActive && Natural().bMaskAvailable;
+	return FindActiveNaturalSession(World) != nullptr;
+}
+
+bool AnomalyLodTrigger::IsNaturalMaskAvailable(UWorld* World)
+{
+	const FNaturalSession* NS = FindActiveNaturalSession(World);
+	return NS != nullptr && NS->bMaskAvailable;
 }
 
 bool AnomalyLodTrigger::IsMeshOwnedByPreLock(const UStaticMeshComponent* Component)
@@ -801,13 +1007,13 @@ bool AnomalyLodTrigger::IsMeshOwnedByPreLock(const UStaticMeshComponent* Compone
 	{
 		return false;
 	}
-	const FNaturalSession& NS = Natural();
-	if (!NS.bActive)
+	const FNaturalSession* NS = FindActiveNaturalSession(Component->GetWorld());
+	if (!NS)
 	{
 		return false;
 	}
 	const FObjectKey Key(Component);
-	for (const FPreLockEntry& E : NS.PreLockPool)
+	for (const FPreLockEntry& E : NS->PreLockPool)
 	{
 		if (E.Key == Key)
 		{
@@ -846,12 +1052,13 @@ bool AnomalyLodTrigger::IsComponentRendererOnScreen(UWorld* World, const FAnomal
 AnomalyLodTrigger::FNaturalClaim AnomalyLodTrigger::ClaimNaturalCandidateForActor(UWorld* World, const AActor* Actor, bool bForceTrigger)
 {
 	FNaturalClaim Out;
-	FNaturalSession& NS = Natural();
-	if (!NS.bActive || !World || !Actor)
+	FNaturalSession* NSPtr = FindActiveNaturalSession(World);
+	if (!NSPtr || !World || !Actor)
 	{
 		Out.Refusal = TEXT("natural_inactive");
 		return Out;
 	}
+	FNaturalSession& NS = *NSPtr;
 	FAnomalyViewInfo View;
 	if (!AnomalyViewport::GetActiveViewInfo(World, View) || !View.bValid)
 	{
@@ -877,7 +1084,7 @@ AnomalyLodTrigger::FNaturalClaim AnomalyLodTrigger::ClaimNaturalCandidateForActo
 		}
 		float Score = 0.0f;
 		AnomalyLod::FEngineLodPrediction Pred;
-		const char* Why = EvaluateEntryPromotion(World, View, Scope, Motion, Auto, Mesh, E.Key,
+		const char* Why = EvaluateEntryPromotion(World, NS, View, Scope, Motion, Auto, Mesh, E.Key,
 			E.CoarsestLod, E.CoarsestTris, E.Triangles, E.bWasOffScreen, bForceTrigger, S, Score, Pred);
 		if (!Why && Score > BestScore)
 		{
@@ -917,7 +1124,7 @@ AnomalyLodTrigger::FNaturalClaim AnomalyLodTrigger::ClaimNaturalCandidateForActo
 			}
 			float Score = 0.0f;
 			AnomalyLod::FEngineLodPrediction Pred;
-			const char* Why = EvaluateEntryPromotion(World, View, Scope, Motion, Auto, Mesh, C.Key,
+			const char* Why = EvaluateEntryPromotion(World, NS, View, Scope, Motion, Auto, Mesh, C.Key,
 				C.CoarsestLod, C.CoarsestTris, C.Triangles, false, bForceTrigger, S, Score, Pred);
 			if (!Why && Score > BestScore)
 			{
@@ -950,12 +1157,12 @@ AnomalyLodTrigger::FNaturalClaim AnomalyLodTrigger::ClaimNaturalCandidateForActo
 
 void AnomalyLodTrigger::HandOffPostPopHold(UStaticMeshComponent* Mesh, int32 SavedForcedLod, int32 FinestLod)
 {
-	FNaturalSession& NS = Natural();
 	if (!Mesh)
 	{
 		return;
 	}
-	if (!NS.bActive)
+	FNaturalSession* NS = FindActiveNaturalSession(Mesh->GetWorld());
+	if (!NS)
 	{
 		Mesh->SetForcedLodModel(SavedForcedLod);
 		return;
@@ -965,7 +1172,7 @@ void AnomalyLodTrigger::HandOffPostPopHold(UStaticMeshComponent* Mesh, int32 Sav
 	E.Key = FObjectKey(Mesh);
 	E.SavedForcedLod = SavedForcedLod;
 	E.FinestLod = FinestLod;
-	NS.PostPopHolds.Add(E);
+	NS->PostPopHolds.Add(E);
 }
 
 void AnomalyLodTrigger::NoteCooldown(const UStaticMeshComponent* Mesh)
@@ -974,10 +1181,9 @@ void AnomalyLodTrigger::NoteCooldown(const UStaticMeshComponent* Mesh)
 	{
 		return;
 	}
-	FNaturalSession& NS = Natural();
-	if (NS.bActive)
+	if (FNaturalSession* NS = FindActiveNaturalSession(Mesh->GetWorld()))
 	{
-		NS.CooldownFrameByMesh.Add(FObjectKey(Mesh), GFrameCounter);
+		NS->CooldownFrameByMesh.Add(FObjectKey(Mesh), GFrameCounter);
 	}
 }
 
@@ -987,78 +1193,86 @@ void AnomalyLodTrigger::BlacklistHidden(const UStaticMeshComponent* Mesh)
 	{
 		return;
 	}
-	FNaturalSession& NS = Natural();
-	if (NS.bActive)
+	if (FNaturalSession* NS = FindActiveNaturalSession(Mesh->GetWorld()))
 	{
-		NS.HiddenBlacklist.Add(FObjectKey(Mesh));
+		NS->HiddenBlacklist.Add(FObjectKey(Mesh));
 	}
 }
 
-void AnomalyLodTrigger::NoteHeldFramePixels(uint64 FireStartFrame, int32 MeasuredPx, bool bBoundsCentreInView)
+void AnomalyLodTrigger::NoteHeldFramePixels(UWorld* World, uint64 FireStartFrame, int32 MeasuredPx, bool bBoundsCentreInView)
 {
-	FNaturalSession& NS = Natural();
-	if (!NS.bActive || FireStartFrame == 0)
+	FNaturalSession* NS = FindActiveNaturalSession(World);
+	if (!NS || FireStartFrame == 0)
 	{
 		return;
 	}
-	TArray<FHeldPixelSample>& Queue = NS.HeldPixelsByFire.FindOrAdd(FireStartFrame);
+	TArray<FHeldPixelSample>& Queue = NS->HeldPixelsByFire.FindOrAdd(FireStartFrame);
 	if (Queue.Num() < 256)
 	{
 		Queue.Add({ MeasuredPx, bBoundsCentreInView });
 	}
 }
 
-void AnomalyLodTrigger::ConsumeHeldFramePixels(uint64 FireStartFrame, TArray<FHeldPixelSample>& OutSamples)
+void AnomalyLodTrigger::ConsumeHeldFramePixels(UWorld* World, uint64 FireStartFrame, TArray<FHeldPixelSample>& OutSamples)
 {
 	OutSamples.Reset();
-	FNaturalSession& NS = Natural();
-	if (!NS.bActive || FireStartFrame == 0)
+	FNaturalSession* NS = FindActiveNaturalSession(World);
+	if (!NS || FireStartFrame == 0)
 	{
 		return;
 	}
-	if (TArray<FHeldPixelSample>* Found = NS.HeldPixelsByFire.Find(FireStartFrame))
+	if (TArray<FHeldPixelSample>* Found = NS->HeldPixelsByFire.Find(FireStartFrame))
 	{
 		OutSamples = MoveTemp(*Found);
-		NS.HeldPixelsByFire.Remove(FireStartFrame);
+		NS->HeldPixelsByFire.Remove(FireStartFrame);
 	}
 }
 
 void AnomalyLodTrigger::RecordViewSample(UWorld* World)
 {
-	FViewRing& R = Ring();
+	if (!World || World->GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	const FObjectKey Key(World);
+	FViewRing& R = ViewRings().FindOrAdd(Key);
 	if (R.World.Get() != World)
 	{
 		R = FViewRing();
 		R.World = World;
 	}
 	FAnomalyViewInfo View;
-	if (!World || !AnomalyViewport::GetActiveViewInfo(World, View) || !View.bValid)
+	if (!AnomalyViewport::GetActiveViewInfo(World, View) || !View.bValid)
 	{
 		return;
 	}
-	if (R.Count > 0 && R.Samples[(R.Head + RingSize - 1) % RingSize].Frame == GFrameCounter)
+	if (R.Count == 0 || R.Samples[(R.Head + RingSize - 1) % RingSize].Frame != GFrameCounter)
 	{
-		return;
+		FViewSample& S = R.Samples[R.Head];
+		S.Location = View.Origin;
+		S.Yaw = View.Rotation.Yaw;
+		S.Time = World->GetTimeSeconds();
+		S.Frame = GFrameCounter;
+		R.Head = (R.Head + 1) % RingSize;
+		R.Count = FMath::Min(R.Count + 1, RingSize);
 	}
-	FViewSample& S = R.Samples[R.Head];
-	S.Location = View.Origin;
-	S.Yaw = View.Rotation.Yaw;
-	S.Time = World->GetTimeSeconds();
-	S.Frame = GFrameCounter;
-	R.Head = (R.Head + 1) % RingSize;
-	R.Count = FMath::Min(R.Count + 1, RingSize);
 	TickNaturalSessionInternal(World);
 }
 
 bool AnomalyLodTrigger::GetMotion(UWorld* World, FMotion& Out)
 {
 	Out = FMotion();
-	const FViewRing& R = Ring();
-	FAnomalyViewInfo View;
-	if (!World || R.World.Get() != World || R.Count < 2 || !AnomalyViewport::GetActiveViewInfo(World, View) || !View.bValid)
+	if (!World)
 	{
 		return false;
 	}
+	const FViewRing* RPtr = ViewRings().Find(FObjectKey(World));
+	FAnomalyViewInfo View;
+	if (!RPtr || RPtr->World.Get() != World || RPtr->Count < 2 || !AnomalyViewport::GetActiveViewInfo(World, View) || !View.bValid)
+	{
+		return false;
+	}
+	const FViewRing& R = *RPtr;
 	const int32 Back = FMath::Min(MotionFramesBack, R.Count - 1);
 	const FViewSample& Old = R.Samples[(R.Head + RingSize - 1 - Back) % RingSize];
 	const FViewSample& Last = R.Samples[(R.Head + RingSize - 1) % RingSize];
@@ -1340,9 +1554,9 @@ AnomalyLodTrigger::FArmEvaluation AnomalyLodTrigger::EvaluateArm(UWorld* World, 
 
 TArray<TWeakObjectPtr<AActor>> AnomalyLodTrigger::CollectArmableActors(UWorld* World, TMap<FString, int32>& OutRefusals)
 {
-	FPredictTimer Timer;
+	FPredictTimer Timer(World);
 	TArray<TWeakObjectPtr<AActor>> Out;
-	if (GetCaptureRenderRecord() == ECaptureRenderRecord::Unavailable)
+	if (GetCaptureRenderRecord(World) == ECaptureRenderRecord::Unavailable)
 	{
 		OutRefusals.FindOrAdd(TEXT("render_record_unavailable")) += 1;
 		return Out;
@@ -1355,9 +1569,9 @@ TArray<TWeakObjectPtr<AActor>> AnomalyLodTrigger::CollectArmableActors(UWorld* W
 		return Out;
 	}
 
-	FNaturalSession& NS = Natural();
-	if (NS.bActive && NS.World.Get() == World)
+	if (FNaturalSession* NSPtr = FindActiveNaturalSession(World))
 	{
+		FNaturalSession& NS = *NSPtr;
 		const AnomalyLodPreLockRule::FSettings NatS = GetNaturalSettings();
 		FMotion Motion;
 		GetMotion(World, Motion);
@@ -1383,7 +1597,7 @@ TArray<TWeakObjectPtr<AActor>> AnomalyLodTrigger::CollectArmableActors(UWorld* W
 				++Timer.Candidates;
 				float Score = 0.0f;
 				AnomalyLod::FEngineLodPrediction Pred;
-				const char* Why = EvaluateEntryPromotion(World, View, Scope, Motion, Auto, Mesh, E.Key,
+				const char* Why = EvaluateEntryPromotion(World, NS, View, Scope, Motion, Auto, Mesh, E.Key,
 					E.CoarsestLod, E.CoarsestTris, E.Triangles, E.bWasOffScreen, false, NatS, Score, Pred);
 				if (Why)
 				{
@@ -1414,7 +1628,7 @@ TArray<TWeakObjectPtr<AActor>> AnomalyLodTrigger::CollectArmableActors(UWorld* W
 				++Timer.Candidates;
 				float Score = 0.0f;
 				AnomalyLod::FEngineLodPrediction Pred;
-				const char* Why = EvaluateEntryPromotion(World, View, Scope, Motion, Auto, Mesh, C.Key,
+				const char* Why = EvaluateEntryPromotion(World, NS, View, Scope, Motion, Auto, Mesh, C.Key,
 					C.CoarsestLod, C.CoarsestTris, C.Triangles, false, false, NatS, Score, Pred);
 				if (Why)
 				{

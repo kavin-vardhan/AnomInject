@@ -1305,6 +1305,7 @@ namespace AnomalyLabel
 			Root->SetNumberField(TEXT("lod_predict_ms_max"), Lod->PredictMsMax);
 			Root->SetNumberField(TEXT("lod_render_checked_frames"), Lod->RenderCheckedFrames);
 			Root->SetNumberField(TEXT("lod_render_mismatch_frames"), Lod->RenderMismatchFrames);
+			Root->SetNumberField(TEXT("lod_natural_early_ends"), Lod->NaturalEarlyEnds);
 			Root->SetStringField(TEXT("lod_trigger_settings"), Lod->Settings);
 		}
 		if (Continuity)

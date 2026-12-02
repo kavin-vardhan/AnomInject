@@ -318,6 +318,7 @@ namespace AnomalyLabel
 		double PredictMsMax = 0.0;
 		int32 RenderCheckedFrames = 0;
 		int32 RenderMismatchFrames = 0;
+		int32 NaturalEarlyEnds = 0;
 		FString Settings;
 	};
 
