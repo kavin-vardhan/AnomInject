@@ -2126,8 +2126,8 @@ namespace AnomalyDefaults
 				{ TEXT("LodPoppingNaturalMode"), TEXT("IAI.Anomaly.LodNaturalMode"), 1, 0, 1 },
 				{ TEXT("LodPoppingHoldFrames"), TEXT("IAI.Anomaly.LodHoldFrames"), 18, 1, 180 },
 				{ TEXT("LodPoppingMinDistCm"), TEXT("IAI.Anomaly.LodMinDistCm"), 300, 50, 5000 },
-				{ TEXT("LodPoppingMaxDistCm"), TEXT("IAI.Anomaly.LodMaxDistCm"), 2400, 300, 10000 },
-				{ TEXT("LodPoppingPreLockMinDistCm"), TEXT("IAI.Anomaly.LodPreLockDistCm"), 2200, 300, 15000 },
+				{ TEXT("LodPoppingMaxDistCm"), TEXT("IAI.Anomaly.LodMaxDistCm"), 3000, 300, 10000 },
+				{ TEXT("LodPoppingPreLockMinDistCm"), TEXT("IAI.Anomaly.LodPreLockDistCm"), 1500, 300, 15000 },
 				{ TEXT("LodPoppingPreLockMaxDistCm"), TEXT("IAI.Anomaly.LodPreLockMaxDistCm"), 10000, 1000, 50000 },
 				{ TEXT("LodPoppingCooldownFrames"), TEXT("IAI.Anomaly.LodCooldownFrames"), 150, 1, 10000 },
 				{ TEXT("LodPoppingMinRadiusCm"), TEXT("IAI.Anomaly.LodMinRadiusCm"), 150, 10, 2000 },
@@ -2370,7 +2370,7 @@ static FAutoConsoleCommand GLodMinDistCmd(
 
 static FAutoConsoleCommand GLodMaxDistCmd(
 	TEXT("IAI.Anomaly.LodMaxDistCm"),
-	TEXT("Maximum distance in cm for promoting a pre-locked LOD target. Default 2400, range [300..10000]. Usage: IAI.Anomaly.LodMaxDistCm <cm|default>"),
+	TEXT("Maximum distance in cm for promoting a pre-locked LOD target. Default 3000, range [300..10000]. Usage: IAI.Anomaly.LodMaxDistCm <cm|default>"),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 	{
 		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::MaxDistCm, Args);
@@ -2378,7 +2378,7 @@ static FAutoConsoleCommand GLodMaxDistCmd(
 
 static FAutoConsoleCommand GLodPreLockDistCmd(
 	TEXT("IAI.Anomaly.LodPreLockDistCm"),
-	TEXT("Minimum distance in cm for silently pre-locking an in-view distant LOD target. Default 2200, range [300..15000]. Usage: IAI.Anomaly.LodPreLockDistCm <cm|default>"),
+	TEXT("Minimum distance in cm for silently pre-locking an in-view distant LOD target. Default 1500, range [300..15000]. Usage: IAI.Anomaly.LodPreLockDistCm <cm|default>"),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 	{
 		HandleLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::PreLockMinDistCm, Args);

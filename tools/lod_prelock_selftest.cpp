@@ -126,19 +126,29 @@ int main()
 		Check(EvaluatePreLock(I, S) == EPreLockReason::AlreadyAtCoarsest, "already at coarsest eligible");
 
 		I.EngineLod = 2;
-		I.DistanceCm = 2500.0f;
-		I.BoxPct = 1.2f;
-		Check(EvaluatePreLock(I, S) == EPreLockReason::FarDistance, "far small object eligible");
+		I.DistanceCm = 1800.0f;
+		I.BoxPct = 3.5f;
+		Check(EvaluatePreLock(I, S) == EPreLockReason::FarDistance, "far small ahead object eligible at >=15m <5% box");
 
-		I.BoxPct = 5.0f;
-		Check(EvaluatePreLock(I, S) == EPreLockReason::NotEligible, "far huge object rejected");
+		I.BoxPct = 6.0f;
+		Check(EvaluatePreLock(I, S) == EPreLockReason::NotEligible, "far large >=5% box object rejected");
 
 		I.DistanceCm = 12000.0f;
 		I.bInFrustum = false;
 		Check(EvaluatePreLock(I, S) == EPreLockReason::NotEligible, "beyond PreLockMaxDistCm rejected");
 
-		Check(IsSpacingClear(700.0f, 600.0f), "spacing clear");
-		Check(!IsSpacingClear(599.0f, 600.0f), "spacing too close");
+		Check(IsSpacingClear(450.0f, S.PreLockSpacingCm), "spacing clear at 4.5m");
+		Check(!IsSpacingClear(399.0f, S.PreLockSpacingCm), "spacing too close under 4m");
+		Check(IsInAheadCone(0.95f, S), "straight ahead in ahead cone");
+		Check(IsInAheadCone(0.35f, S), "cone edge in ahead cone");
+		Check(!IsInAheadCone(0.20f, S), "side outside ahead cone");
+		Check(!IsInAheadCone(-0.80f, S), "behind outside ahead cone");
+		Check(CanPreLockInPool(12, 12, true, S), "ahead object admitted when behind/side cap full");
+		Check(!CanPreLockInPool(12, 12, false, S), "behind/side object refused once behind/side cap full");
+		Check(!CanPreLockInPool(24, 10, true, S), "pool hard cap enforced at 24");
+		Check(ShouldEvictPreLockEntry(false, false, true, 1300.0f, S), "behind object >12m evicted");
+		Check(!ShouldEvictPreLockEntry(false, false, true, 1100.0f, S), "behind object <=12m kept");
+		Check(!ShouldEvictPreLockEntry(true, true, true, 5000.0f, S), "visible rendered object never evicted");
 	}
 
 	{
@@ -157,7 +167,9 @@ int main()
 		Check(Eq(EvaluatePromoteRefusal(P, S), "not_rendered"), "not recently rendered refused");
 		P = GoodPromote(); P.DistanceCm = 250.0f;
 		Check(Eq(EvaluatePromoteRefusal(P, S), "distance"), "too close refused");
-		P = GoodPromote(); P.DistanceCm = 3000.0f;
+		P = GoodPromote(); P.DistanceCm = 2800.0f;
+		Check(EvaluatePromoteRefusal(P, S) == nullptr, "28m accepted under 30m max distance");
+		P = GoodPromote(); P.DistanceCm = 3200.0f;
 		Check(Eq(EvaluatePromoteRefusal(P, S), "distance"), "too far refused");
 		P = GoodPromote(); P.EngineLod = 4;
 		Check(Eq(EvaluatePromoteRefusal(P, S), "engine_at_coarsest_or_dither"), "engine still at coarsest refused");
@@ -171,9 +183,17 @@ int main()
 		Check(EvaluatePromoteRefusal(P, S) == nullptr, "box 55% accepted (F11)");
 		P = GoodPromote(); P.CensusAgeFrames = 85;
 		Check(EvaluatePromoteRefusal(P, S) == nullptr, "census 85 frames old accepted (F6)");
+		P = GoodPromote(); P.CensusAgeFrames = 130; P.CensusWindowFrames = 150;
+		Check(EvaluatePromoteRefusal(P, S) == nullptr, "census within m41 cycle window accepted");
 		P = GoodPromote(); P.CensusAgeFrames = 95;
-		Check(Eq(EvaluatePromoteRefusal(P, S), "census_not_visible"), "census > 90 frames refused for in-view");
-		P.bWasOffScreen = true;
+		Check(Eq(EvaluatePromoteRefusal(P, S), "census_not_visible"), "census > 90 frames refused for non-prelocked in-view");
+		P.bWasPreLocked = true;
+		Check(EvaluatePromoteRefusal(P, S) == nullptr, "pre-locked ahead target allowed when census stale/unmeasured");
+		P = GoodPromote(); P.bHasCensusSample = false; P.bWasPreLocked = true;
+		Check(EvaluatePromoteRefusal(P, S) == nullptr, "pre-locked ahead target allowed when census has not reached actor yet");
+		P = GoodPromote(); P.bCensusExcludedZero = true; P.bWasPreLocked = true;
+		Check(Eq(EvaluatePromoteRefusal(P, S), "census_not_visible"), "fresh zero census still refused for pre-locked target");
+		P = GoodPromote(); P.CensusAgeFrames = 95; P.bWasOffScreen = true;
 		Check(EvaluatePromoteRefusal(P, S) == nullptr, "fresh view_entry allowed without prior census");
 		P = GoodPromote(); P.bCensusExcludedZero = true; P.bWasOffScreen = true;
 		Check(Eq(EvaluatePromoteRefusal(P, S), "census_not_visible"), "measured zero census refused even for view_entry");

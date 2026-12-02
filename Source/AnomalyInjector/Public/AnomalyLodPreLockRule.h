@@ -49,13 +49,16 @@ namespace AnomalyLodPreLockRule
 		bool bNaturalMode = true;
 		int HoldFrames = 18;
 		float MinDistCm = 300.0f;
-		float MaxDistCm = 2400.0f;
-		float PreLockMinDistCm = 2200.0f;
+		float MaxDistCm = 3000.0f;
+		float PreLockMinDistCm = 1500.0f;
 		float PreLockMaxDistCm = 10000.0f;
 		float StartPreLockMinDistCm = 800.0f;
-		float PreLockMaxBoxPct = 2.0f;
-		float PreLockSpacingCm = 600.0f;
+		float PreLockMaxBoxPct = 5.0f;
+		float PreLockSpacingCm = 400.0f;
 		int MaxPreLocked = 24;
+		int MaxBehindOrSidePreLocked = 12;
+		float AheadMinForwardDot = 0.35f;
+		float BehindEvictDistCm = 1200.0f;
 		int CooldownFrames = 150;
 		float MinBoundsRadiusCm = 150.0f;
 		float MaxBoundsRadiusCm = 2500.0f;
@@ -169,6 +172,30 @@ namespace AnomalyLodPreLockRule
 		return MinSpacingCm <= 0.0f || DistBetweenCm >= MinSpacingCm;
 	}
 
+	inline bool IsInAheadCone(float ForwardDot, const FSettings& S)
+	{
+		return ForwardDot >= S.AheadMinForwardDot;
+	}
+
+	inline bool CanPreLockInPool(int CurrentPoolCount, int CurrentBehindOrSideCount, bool bInAheadCone, const FSettings& S)
+	{
+		if (CurrentPoolCount >= S.MaxPreLocked)
+		{
+			return false;
+		}
+		if (!bInAheadCone && CurrentBehindOrSideCount >= S.MaxBehindOrSidePreLocked)
+		{
+			return false;
+		}
+		return true;
+	}
+
+	inline bool ShouldEvictPreLockEntry(bool bInFrustum, bool bRecentlyRendered, bool bBehind, float DistanceCm, const FSettings& S)
+	{
+		return (!bInFrustum || !bRecentlyRendered)
+			&& (DistanceCm > S.PreLockMaxDistCm + 1500.0f || (bBehind && DistanceCm > S.BehindEvictDistCm));
+	}
+
 	struct FPromoteInput
 	{
 		bool bBlacklisted = false;
@@ -191,9 +218,11 @@ namespace AnomalyLodPreLockRule
 		bool bCensusActive = false;
 		bool bHasCensusSample = false;
 		int CensusAgeFrames = -1;
+		int CensusWindowFrames = 0;
 		float CensusDrawnPct = -1.0f;
 		bool bCensusExcludedZero = false;
 		bool bWasOffScreen = false;
+		bool bWasPreLocked = false;
 	};
 
 	inline const char* EvaluatePromoteRefusal(const FPromoteInput& In, const FSettings& S)
@@ -242,7 +271,9 @@ namespace AnomalyLodPreLockRule
 		}
 		if (In.bCensusActive)
 		{
-			const bool bUsableSample = In.bHasCensusSample && In.CensusAgeFrames >= 0 && In.CensusAgeFrames <= S.CensusMaxAgeFrames;
+			const int EffectiveMaxAge = In.CensusWindowFrames > S.CensusMaxAgeFrames
+				? In.CensusWindowFrames : S.CensusMaxAgeFrames;
+			const bool bUsableSample = In.bHasCensusSample && In.CensusAgeFrames >= 0 && In.CensusAgeFrames <= EffectiveMaxAge;
 			if (bUsableSample)
 			{
 				if (In.bCensusExcludedZero || In.CensusDrawnPct < S.MinCensusPct || In.CensusDrawnPct > S.MaxCensusPct)
@@ -250,7 +281,7 @@ namespace AnomalyLodPreLockRule
 					return "census_not_visible";
 				}
 			}
-			else if (!In.bWasOffScreen)
+			else if (!In.bWasOffScreen && !In.bWasPreLocked)
 			{
 				return "census_not_visible";
 			}
