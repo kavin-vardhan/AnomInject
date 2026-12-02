@@ -1253,7 +1253,23 @@ void UAnomalyCaptureSubsystem::Tick(float DeltaTime)
 			--PhaseFramesLeft;
 			if (PhaseFramesLeft > 0 && AnomalyLodTrigger::IsNaturalModeActive() && !BurstHoldsEventOpen())
 			{
-				PhaseFramesLeft = 0;
+				if (const UAnomalyAutoInjectorSubsystem* Auto = ResolveAuto())
+				{
+					const TArray<FAutoLiveFireInfo> Live = Auto->GetLiveFires();
+					bool bAllLodPopping = Live.Num() > 0;
+					for (const FAutoLiveFireInfo& F : Live)
+					{
+						if (F.Id != FName(TEXT("lod_popping")))
+						{
+							bAllLodPopping = false;
+							break;
+						}
+					}
+					if (bAllLodPopping)
+					{
+						PhaseFramesLeft = 0;
+					}
+				}
 			}
 		}
 		else if (bPositivesExtending)

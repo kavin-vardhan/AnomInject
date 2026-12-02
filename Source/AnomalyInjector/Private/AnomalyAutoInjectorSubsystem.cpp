@@ -125,7 +125,10 @@ void UAnomalyAutoInjectorSubsystem::Initialize(FSubsystemCollectionBase& Collect
 
 	for (const FName& Id : GAutoPoolDefaultEnabled)
 	{
-		EnabledIds.Add(Id);
+		if (!AnomalyDefaults::IsAnomalyDisabled(Id))
+		{
+			EnabledIds.Add(Id);
+		}
 	}
 
 	UE_LOG(LogAnomaly, Log,
@@ -331,7 +334,7 @@ bool UAnomalyAutoInjectorSubsystem::TryFireOnce()
 	TArray<TWeakObjectPtr<AActor>> LodCandidates;
 	for (const FName& Id : GAutoPool)
 	{
-		if (!EnabledIds.Contains(Id) || IsIdLive(Id))
+		if (!EnabledIds.Contains(Id) || AnomalyDefaults::IsAnomalyDisabled(Id) || IsIdLive(Id))
 		{
 			continue;
 		}
@@ -972,6 +975,11 @@ bool UAnomalyAutoInjectorSubsystem::SetAnomalyEnabled(FName Id, bool bInEnabled)
 		return false;
 	}
 
+	if (AnomalyDefaults::IsAnomalyDisabled(Id))
+	{
+		UE_LOG(LogAnomaly, Warning, TEXT("IAI.Auto.Pool: '%s' is disabled by config for this game."), *Id.ToString());
+		return false;
+	}
 	if (bInEnabled) { EnabledIds.Add(Id); } else { EnabledIds.Remove(Id); }
 	UE_LOG(LogAnomaly, Log, TEXT("IAI.Auto.Pool: '%s' -> %s."), *Id.ToString(), bInEnabled ? TEXT("ON") : TEXT("OFF"));
 	return true;
@@ -984,7 +992,10 @@ void UAnomalyAutoInjectorSubsystem::SetAllAnomaliesEnabled(bool bInEnabled)
 	{
 		for (const FName& Id : GAutoPool)
 		{
-			EnabledIds.Add(Id);
+			if (!AnomalyDefaults::IsAnomalyDisabled(Id))
+			{
+				EnabledIds.Add(Id);
+			}
 		}
 	}
 	UE_LOG(LogAnomaly, Log, TEXT("IAI.Auto.Pool all -> %s."), bInEnabled ? TEXT("ON") : TEXT("OFF"));
@@ -1032,7 +1043,7 @@ TArray<FString> UAnomalyAutoInjectorSubsystem::GetEnabledIds() const
 	TArray<FString> Result;
 	for (const FName& Id : GAutoPool)
 	{
-		if (EnabledIds.Contains(Id))
+		if (!AnomalyDefaults::IsAnomalyDisabled(Id) && EnabledIds.Contains(Id))
 		{
 			Result.Add(Id.ToString());
 		}
@@ -1042,7 +1053,7 @@ TArray<FString> UAnomalyAutoInjectorSubsystem::GetEnabledIds() const
 
 bool UAnomalyAutoInjectorSubsystem::IsAnomalyEnabled(FName Id) const
 {
-	return EnabledIds.Contains(Id);
+	return !AnomalyDefaults::IsAnomalyDisabled(Id) && EnabledIds.Contains(Id);
 }
 
 TArray<FString> UAnomalyAutoInjectorSubsystem::GetLiveFireSummaries() const
@@ -1294,6 +1305,10 @@ void UAnomalyAutoInjectorSubsystem::DrawHUD(UCanvas* Canvas, APlayerController* 
 	Y += LineH;
 	for (int32 i = 0; i < GNumAutoPool; ++i)
 	{
+		if (AnomalyDefaults::IsAnomalyDisabled(GAutoPool[i]))
+		{
+			continue;
+		}
 		const bool bOn = EnabledIds.Contains(GAutoPool[i]);
 		Canvas->SetDrawColor(bOn ? FColor::Green : FColor(120, 120, 120));
 		Canvas->DrawText(Font, FString::Printf(TEXT("  [%d] %s %s"),

@@ -191,4 +191,8 @@ namespace AnomalyDefaults
 	ANOMALYINJECTOR_API FString DescribeDefaultCaptureOutputDir();
 	ANOMALYINJECTOR_API void SetDefaultCaptureOutputDirOverride(const FString& Dir);
 	ANOMALYINJECTOR_API void ClearDefaultCaptureOutputDirOverride();
+	ANOMALYINJECTOR_API const TCHAR* DisabledAnomaliesKey();
+	ANOMALYINJECTOR_API const TArray<FName>& GetDisabledAnomalies();
+	ANOMALYINJECTOR_API bool IsAnomalyDisabled(FName Id);
+	ANOMALYINJECTOR_API FString DescribeDisabledAnomalies();
 }

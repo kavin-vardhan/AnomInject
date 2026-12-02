@@ -86,4 +86,7 @@ private:
 #endif
 
 	bool bListening = false;
+	bool bPendingAutoStart = false;
+	int32 AutoStartPort = 8077;
+	double NextAutoStartAttempt = 0.0;
 };

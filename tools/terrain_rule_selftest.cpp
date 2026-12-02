@@ -319,7 +319,7 @@ int main()
 	}
 
 	{
-		Check(TerrainCeilingCompiledPct == 25.0f, "terrain ceiling compiled default is 25, equal to the census ceiling (no behaviour change)");
+		Check(TerrainCeilingCompiledPct == 40.0f, "terrain ceiling compiled default is 40");
 		Check(IsTerrainCeilingInRange(0.0f) && IsTerrainCeilingInRange(40.0f) && IsTerrainCeilingInRange(100.0f), "terrain ceiling range includes 0, 40, 100");
 		Check(!IsTerrainCeilingInRange(-0.5f) && !IsTerrainCeilingInRange(100.5f), "terrain ceiling out of range is refused");
 		Check(ReadmitAboveCeiling(true, true, true, 33.3f, 40.0f), "terrain blink at 33.3 % re-admitted under a 40 % terrain ceiling");
