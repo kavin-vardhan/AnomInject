@@ -40,10 +40,19 @@ bool FAnomalyCaptureSession425::Start(UWorld* World, const FString& Directory, i
     FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
     Backend = AnomalyCompat::CreateCaptureBackend425();
     SessionWorld = World;
+    FailureReason.Empty();
     if (AnomalyCaptureC2::Enabled())
     {
         Labels = MakeUnique<FAnomalyCaptureLabels425>();
-        if (!Labels->Start(World, Directory, AnomalyCaptureC2::Boundary())) { Labels->Abort(); Labels.Reset(); Backend->Stop(); Backend.Reset(); return false; }
+        if (!Labels->Start(World, Directory, AnomalyCaptureC2::Boundary()))
+        {
+            Labels->Abort();
+            const FString FailText = Labels->FailureReason().IsEmpty() ? TEXT("Label initialization failed") : Labels->FailureReason();
+            UE_LOG(LogAnomalyCapture, Warning, TEXT("Capture425: FAILED written=0 requested=0 dropped=0 reason=%s"), *FailText);
+            const FString FailureNote = FString::Printf(TEXT("status=FAILED written=0 requested=0 dropped=0 reason=%s\n"), *FailText);
+            FFileHelper::SaveStringToFile(FailureNote, *(Directory / TEXT("capture_failed.txt")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+            Labels.Reset(); Backend->Stop(); Backend.Reset(); return false;
+        }
         static_cast<FAnomalyCaptureBackend425*>(Backend.Get())->Labelled(Labels->Epoch());
     }
     Output = Directory; Count = InCount; Requested = Completed = Failures = 0; NextId = 1;
@@ -67,6 +76,11 @@ void FAnomalyCaptureSession425::Tick(UWorld* World,ELevelTick TickType,FName Hoo
         if (Frame.RequestId < 1 || (Count>0 && Frame.RequestId > uint64(Count)) || Frame.Width <= 0 || Frame.Height <= 0 ||
             Frame.BytesPerPixel != 4 || !AnomalyPixel425::Accept(Frame.Format) || Frame.RawBytes.Num() != Frame.Width * Frame.Height * 4)
         {
+            if (FailureReason.IsEmpty())
+            {
+                FailureReason = FString::Printf(TEXT("Invalid frame readback format=%d size=%dx%d bytes=%d"),
+                    int32(Frame.Format), Frame.Width, Frame.Height, Frame.RawBytes.Num());
+            }
             ++Failures; continue;
         }
         LastProgress=FPlatformTime::Seconds();
@@ -74,7 +88,7 @@ void FAnomalyCaptureSession425::Tick(UWorld* World,ELevelTick TickType,FName Hoo
         const FString Name = FreePlay ? FString::Printf(TEXT("Actual_Frames/frame_%05llu.%s"),Frame.RequestId-1,Ext) : FString::Printf(TEXT("frame-%06llu.%s"), Frame.RequestId - 1, Ext);
         const FString Path = Output / Name;
         const FString MaskOutput = AnomalyCaptureC2::Masks() ? Output : FString();
-        if (Labels) { FAnomalyMasks425::Observe(Frame); if (!Labels->Observe(Frame)) { ++Failures; continue; } }
+        if (Labels) { FAnomalyMasks425::Observe(Frame); if (!Labels->Observe(Frame)) { if (FailureReason.IsEmpty()) { FailureReason = TEXT("Label observation failed"); } ++Failures; continue; } }
         if (Labels && !Labels->Pair(Frame.LabelKey425, Name)) { ++Failures; continue; }
         Diagnostic->Observe(Frame);
         if (Frame.RequestId==1 || Frame.RequestId==300)
@@ -115,7 +129,12 @@ void FAnomalyCaptureSession425::Tick(UWorld* World,ELevelTick TickType,FName Hoo
             Writes.RemoveAt(I);
         }
     }
-    if ((Count>0 && Completed + Failures >= Count) || Failures || (Labels && Labels->Failed()) || FPlatformTime::Seconds() - (FreePlay ? LastProgress : Started) >= (AnomalyCaptureC2::Street() ? 2000.0 : Labels ? 480.0 : 80.0))
+    const bool bTimedOut = FPlatformTime::Seconds() - (FreePlay ? LastProgress : Started) >= (AnomalyCaptureC2::Street() ? 2000.0 : Labels ? 480.0 : 80.0);
+    if (bTimedOut && FailureReason.IsEmpty())
+    {
+        FailureReason = TEXT("Capture progress timeout");
+    }
+    if ((Count>0 && Completed + Failures >= Count) || Failures || (Labels && Labels->Failed()) || bTimedOut)
     {
         Stop(); return;
     }
@@ -125,6 +144,10 @@ void FAnomalyCaptureSession425::Tick(UWorld* World,ELevelTick TickType,FName Hoo
         if (!Pending && !Writes.Num()) { Stop(); }
         else if (FPlatformTime::Seconds()-DrainStarted>=10.0)
         {
+            if (FailureReason.IsEmpty())
+            {
+                FailureReason = FString::Printf(TEXT("Stop drain timeout pending=%d writers=%d"), Pending, Writes.Num());
+            }
             ++Failures;
             UE_LOG(LogAnomalyCapture,Error,TEXT("Capture425: stop drain timeout pending=%d writers=%d"),Pending,Writes.Num());
             Stop();
@@ -134,7 +157,11 @@ void FAnomalyCaptureSession425::Tick(UWorld* World,ELevelTick TickType,FName Hoo
     if ((Count==0 || Requested < Count) && (!Labels || Labels->Ready()) && Backend->RequestFrame(World, NextId))
     {
         Diagnostic->Requested(NextId,GFrameCounter);
-        if (Labels && !Labels->Snapshot(World, NextId)) { ++Failures; }
+        if (Labels && !Labels->Snapshot(World, NextId))
+        {
+            if (FailureReason.IsEmpty()) { FailureReason = TEXT("Label snapshot failed"); }
+            ++Failures;
+        }
         ++NextId; ++Requested;
         if (Labels) { Labels->SetNext(Requested); }
     }
@@ -163,12 +190,25 @@ void FAnomalyCaptureSession425::Stop()
     const bool HadLabels = bool(Labels);
     const bool UserStopped=FreePlay && Draining;
     const bool NormalEnd=(Count>0 && Completed==Count) || (UserStopped && Completed==Requested);
+    FString FailText;
     if (Labels)
     {
         Labels->Stop(Completed, Dropped, NormalEnd, UserStopped);
         LabelsFailed = Labels->Failed();
+        FailText = Labels->FailureReason();
         LabelsPassed = !Labels->Failed() && Dropped == 0 && NormalEnd;
         Labels.Reset();
+    }
+    if (FailText.IsEmpty()) { FailText = FailureReason; }
+    const bool bFailed = (Dropped > 0) || LabelsFailed || (FreePlay && !NormalEnd);
+    if (bFailed)
+    {
+        if (FailText.IsEmpty()) { FailText = TEXT("incomplete_or_dropped_frames"); }
+        UE_LOG(LogAnomalyCapture, Warning, TEXT("Capture425: FAILED written=%d requested=%d dropped=%d reason=%s"),
+            Completed, Requested, Dropped, *FailText);
+        const FString FailureNote = FString::Printf(TEXT("status=FAILED written=%d requested=%d dropped=%d reason=%s\n"),
+            Completed, Requested, Dropped, *FailText);
+        FFileHelper::SaveStringToFile(FailureNote, *(Output / TEXT("capture_failed.txt")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
     }
     FString Json = FString::Printf(TEXT("{\"rhi\":\"%s\",\"backbuffer_format\":%d,\"requested\":%d,\"written\":%d,\"dropped\":%d,\"pitch\":%d,\"mapped_height\":%d,\"elapsed_seconds\":%.6f,\"labels\":\"unqualified\",\"masks\":\"unavailable\",\"frames\":["),
         *RHI, Layout.Format, Requested, Completed, Dropped, Layout.RowPitchInPixels, Layout.BufferHeight, FPlatformTime::Seconds() - Started);

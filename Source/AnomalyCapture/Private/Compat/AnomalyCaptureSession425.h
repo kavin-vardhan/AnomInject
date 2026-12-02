@@ -26,6 +26,7 @@ private:
     TArray<FString> Rows;
     FString Output;
     FString RHI;
+    FString FailureReason;
     uint64 NextId = 1;
     int32 Requested = 0;
     int32 Completed = 0;

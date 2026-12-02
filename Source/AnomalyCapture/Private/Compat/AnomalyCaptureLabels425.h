@@ -2,6 +2,7 @@
 #include "AnomalyCaptureFeatures.h"
 #if ANOMALY_CAPTURE_FRAMES425
 #include "CoreMinimal.h"
+#include "HAL/IConsoleManager.h"
 #include "AnomalyLabelFrame425.h"
 #include "Dom/JsonObject.h"
 #include "Engine/World.h"
@@ -23,6 +24,7 @@ public:
     void Abort();
     uint64 Epoch() const { return RunEpoch; }
     bool Failed() const { return !Failure.IsEmpty(); }
+    const FString& FailureReason() const { return Failure; }
 private:
     void Prepare(UWorld* World, ELevelTick TickType, float Delta);
     FAnomalyCameraSession425 SessionGlobals;
@@ -60,6 +62,12 @@ private:
     int32 SavedMax = 1;
     float SavedIntervalMin = 0, SavedIntervalMax = 0, SavedHoldMin = 0, SavedHoldMax = 0;
     TArray<FString> SavedIds;
+    bool bSavedDynRes = false;
+    int32 SavedDynResMode = 0;
+    EConsoleVariableFlags SavedDynResFlags = ECVF_Default;
+    bool bSavedScreenPct = false;
+    float SavedScreenPct = 100.0f;
+    EConsoleVariableFlags SavedScreenPctFlags = ECVF_Default;
 };
 
 namespace AnomalyCaptureC2

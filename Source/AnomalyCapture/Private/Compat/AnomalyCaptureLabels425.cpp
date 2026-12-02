@@ -115,6 +115,25 @@ bool FAnomalyCaptureLabels425::Start(UWorld* World,const FString& Directory,bool
     SavedEnabled = Auto->IsEnabled(); SavedRunning = Auto->IsRunning(); SavedSeed = Auto->GetSeed(); SavedMax = Auto->GetMaxConcurrent(); SavedPersist = Auto->GetPersist(); SavedIds = Auto->GetEnabledIds();
     Auto->GetIntervalRange(SavedIntervalMin,SavedIntervalMax); Auto->GetHoldRange(SavedHoldMin,SavedHoldMax);
     Initialized = true;
+    if (IConsoleVariable* DynRes = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DynamicRes.OperationMode")))
+    {
+        SavedDynResMode = DynRes->GetInt();
+        SavedDynResFlags = (EConsoleVariableFlags)(DynRes->GetFlags() & ECVF_SetByMask);
+        bSavedDynRes = true;
+        DynRes->Set(0, ECVF_SetByConsole);
+    }
+    if (IConsoleVariable* ScreenPct = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage")))
+    {
+        SavedScreenPct = ScreenPct->GetFloat();
+        SavedScreenPctFlags = (EConsoleVariableFlags)(ScreenPct->GetFlags() & ECVF_SetByMask);
+        bSavedScreenPct = true;
+        ScreenPct->Set(100.0f, ECVF_SetByConsole);
+    }
+    if (bSavedDynRes || bSavedScreenPct)
+    {
+        UE_LOG(LogAnomalyCapture, Log, TEXT("Capture425: pinned r.DynamicRes.OperationMode=0 (was %d) r.ScreenPercentage=100 (was %.1f)"),
+            SavedDynResMode, SavedScreenPct);
+    }
     if (CaptureStreet425)
     {
         Street=MakeUnique<FAnomalyStreetBench425>();
@@ -370,10 +389,15 @@ bool FAnomalyCaptureLabels425::Pair(const FAnomalyLabelKey425& Key, const FStrin
 {
     TSharedPtr<FJsonObject>* Found = Pending.Find(Key.Request);
     if (!Found || !Owner.IsValid() || !AnomalyLabelKey425::Same(RunEpoch, Owner->GetUniqueID(), Key.Request, Key.Epoch, Key.Owner, Key.Request) ||
-        Frames.Contains(Key.SessionIndex) || Key.SessionIndex != int32(Key.Request - 1) || Key.AA != 0 ||
+        Frames.Contains(Key.SessionIndex) || Key.SessionIndex != int32(Key.Request - 1) ||
         (*Found)->GetNumberField(TEXT("sample_frame")) != double(Key.SampleFrame))
     {
         Failure = TEXT("Unpaired, stale or duplicate label key"); return false;
+    }
+    if (!CaptureFreePlay425 && Key.AA != 0)
+    {
+        Failure = FString::Printf(TEXT("Anti-aliasing must be off for bench capture (aa=%d)"), Key.AA);
+        return false;
     }
     auto Row = *Found;
     if (MaskOwner)
@@ -421,7 +445,8 @@ bool FAnomalyCaptureLabels425::Pair(const FAnomalyLabelKey425& Key, const FStrin
 
 void FAnomalyCaptureLabels425::Abort()
 {
-    Failure=TEXT("Label initialization failed"); Stop(0,0,false);
+    if (Failure.IsEmpty()) { Failure=TEXT("Label initialization failed"); }
+    Stop(0,0,false);
 }
 void FAnomalyCaptureLabels425::Stop(int32 Written,int32 Dropped,bool Complete,bool StoppedByUser)
 {
@@ -457,6 +482,24 @@ void FAnomalyCaptureLabels425::Stop(int32 Written,int32 Dropped,bool Complete,bo
     const bool Restored = !MaskOwner || MaskOwner->Restore();
     if (!Restored || (Street && !Street->Stop())) { Failure = TEXT("Stencil restoration failed"); }
     FApp::SetFixedDeltaTime(SavedDelta); FApp::SetUseFixedTimeStep(SavedFixed); CapturePace425 = SavedPace;
+    if (bSavedDynRes)
+    {
+        if (IConsoleVariable* DynRes = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DynamicRes.OperationMode")))
+        {
+            DynRes->ClearFlags(ECVF_SetByMask);
+            DynRes->Set(SavedDynResMode, SavedDynResFlags);
+        }
+        bSavedDynRes = false;
+    }
+    if (bSavedScreenPct)
+    {
+        if (IConsoleVariable* ScreenPct = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage")))
+        {
+            ScreenPct->ClearFlags(ECVF_SetByMask);
+            ScreenPct->Set(SavedScreenPct, SavedScreenPctFlags);
+        }
+        bSavedScreenPct = false;
+    }
     TArray<int32> Indices; Frames.GetKeys(Indices); Indices.Sort();
     FString Lines;
     for (int32 Index : Indices) { Lines += Json425(Frames[Index])+TEXT("\n"); }

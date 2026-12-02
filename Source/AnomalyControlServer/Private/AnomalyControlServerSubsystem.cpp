@@ -774,7 +774,13 @@ void UAnomalyControlServerSubsystem::HandleMessage(FControlConn& Conn, const TSh
         else if (Directory.IsEmpty() || FPaths::IsRelative(Directory)) { Error=TEXT("Absolute capture base directory required"); }
         else
         {
-            const FString Session=Directory/FString::Printf(TEXT("session_%s_%lld"),*FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")),FDateTime::UtcNow().GetTicks());
+            const FString Stamp = FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S"));
+            const FString BaseId = FString::Printf(TEXT("session_%s"), *Stamp);
+            FString Session = FPaths::Combine(Directory, BaseId);
+            for (int32 Disamb = 2; IFileManager::Get().DirectoryExists(*Session); ++Disamb)
+            {
+                Session = FPaths::Combine(Directory, FString::Printf(TEXT("%s-%d"), *BaseId, Disamb));
+            }
             Capture->StartFreePlayRun(Session,int32(Seed),int32(MaxFrames),Routes,Error,bUsePng);
         }
         if (!Error.IsEmpty())
