@@ -1050,9 +1050,22 @@ void UAnomalyCaptureSubsystem::OnWorldPostActorTick425(UWorld* World, ELevelTick
 #if ANOMALY_CAPTURE_FRAMES425
     if (bDeinitializing || World != GetWorld() || TickType != LEVELTICK_All) { return; }
     if (AnomalyCaptureC2::Pending(World)) { bRunning=true; return; }
+    const bool bWasRunning = bRunning;
     Frames425->Tick(World,TickType,GET_FUNCTION_NAME_CHECKED(UAnomalyCaptureSubsystem,OnWorldPostActorTick425));
     bRunning = Frames425->IsRunning();
     FramesWritten = Frames425->Written();
+    SessionFrameIndex = Frames425->RequestedFrames();
+    if (bWasRunning && !bRunning)
+    {
+        const FAnomalyPacingReport425& R = Frames425->LastPacing();
+        LastRunPacing = FLastRunPacing();
+        LastRunPacing.bValid = R.bValid;
+        LastRunPacing.bPaced = R.bPaced;
+        LastRunPacing.TargetFps = (double)R.TargetFps;
+        LastRunPacing.SustainedWallFps = R.SustainedWallFps;
+        LastRunPacing.SpeedRatio = R.SpeedRatio;
+        LastRunPacing.StampedFps = R.StampedFps;
+    }
 #endif
 }
 
@@ -3608,7 +3621,8 @@ bool UAnomalyCaptureSubsystem::StartFreePlayRun(const FString& RunDirectory,int3
     Frames425=MakeUnique<FAnomalyCaptureSession425>();
     Seed=InSeed; FrameCap=InFrameCap; FramesWritten=0; SessionFrameIndex=0;
     LastRunDir=RunDirectory; RunDir=LastRunDir; SessionId=FPaths::GetCleanFilename(RunDirectory);
-    bRunning=Frames425->Start(GetWorld(),LastRunDir,InFrameCap,bInPng);
+    LastRunPacing = FLastRunPacing();
+    bRunning=Frames425->Start(GetWorld(),LastRunDir,InFrameCap,bInPng,VideoFps,bPaceCapture);
     if (!bRunning) { OutError=TEXT("Free-play capture initialization refused"); AnomalyCaptureC2::Finished(GetWorld(),false); }
     return bRunning;
 }
@@ -3642,7 +3656,8 @@ void UAnomalyCaptureSubsystem::StartRun(const FString& BaseDir, bool bPng, int32
         if (AnomalyCaptureC2::Starting(GetWorld())) { bRunning=false; AnomalyCaptureC2::Finished(GetWorld(),false); }
         return;
     }
-    bRunning = Frames425->Start(GetWorld(), BaseDir, InFrameCap);
+    LastRunPacing = FLastRunPacing();
+    bRunning = Frames425->Start(GetWorld(), BaseDir, InFrameCap, bPng, VideoFps, bPaceCapture);
     LastRunDir = BaseDir; RunDir=BaseDir; Seed=InSeed; FrameCap=InFrameCap; FramesWritten=0;
     if (SessionId.IsEmpty() || !AnomalyCaptureC2::Enabled()) { SessionId=FPaths::GetCleanFilename(BaseDir); }
     if (!bRunning && AnomalyCaptureC2::Starting(GetWorld())) { AnomalyCaptureC2::Finished(GetWorld(),false); }
@@ -4532,6 +4547,17 @@ void UAnomalyCaptureSubsystem::StopRun()
     {
         if (bDeinitializing) { Frames425->Stop(); } else { Frames425->RequestStop(); }
         FramesWritten=Frames425->Written(); SessionFrameIndex=Frames425->RequestedFrames();
+        if (!Frames425->IsRunning())
+        {
+            const FAnomalyPacingReport425& R = Frames425->LastPacing();
+            LastRunPacing = FLastRunPacing();
+            LastRunPacing.bValid = R.bValid;
+            LastRunPacing.bPaced = R.bPaced;
+            LastRunPacing.TargetFps = (double)R.TargetFps;
+            LastRunPacing.SustainedWallFps = R.SustainedWallFps;
+            LastRunPacing.SpeedRatio = R.SpeedRatio;
+            LastRunPacing.StampedFps = R.StampedFps;
+        }
     }
     bRunning = Frames425 && Frames425->IsRunning();
 #endif
@@ -4555,7 +4581,8 @@ void UAnomalyCaptureSubsystem::GetStatus(bool& bOutRunning, int32& OutFrames, FS
 void UAnomalyCaptureSubsystem::LogStatus() const
 {
 #if ANOMALY_CAPTURE_FRAMES425
-    UE_LOG(LogAnomalyCapture, Log, TEXT("Capture425: running=%d frames=%d labels=unqualified masks=unavailable"), bRunning ? 1 : 0, FramesWritten);
+    UE_LOG(LogAnomalyCapture, Log, TEXT("Capture425: running=%d frames=%d fps=%d pace=%s"),
+        bRunning ? 1 : 0, FramesWritten, VideoFps, bPaceCapture ? TEXT("on") : TEXT("off"));
     return;
 #endif
 #if ANOMALY_CAPTURE_ADVANCED

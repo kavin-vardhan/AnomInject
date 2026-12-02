@@ -49,7 +49,6 @@
 namespace
 {
     uint64 CaptureEpoch425 = 0;
-    int32 CapturePace425 = 1;
     bool CaptureLive425 = false;
     bool CaptureStreet425 = false;
     bool CaptureGeometry425 = false;
@@ -69,7 +68,6 @@ namespace
     int32 CaptureSeed425 = 4242;
     int32 CaptureCount425 = 1440;
     TArray<FString> CaptureRoutes425 = { TEXT("blinking"),TEXT("lod_popping"),TEXT("missing_texture"),TEXT("corrupted_texture") };
-    FAutoConsoleVariableRef CapturePaceCommand425(TEXT("IAI.Capture.Pace"),CapturePace425,TEXT("4.25 capture pacing"));
     FString Json425(const TSharedPtr<FJsonObject>& Object)
     {
         FString Text;
@@ -101,7 +99,7 @@ namespace
     }
 }
 
-bool FAnomalyCaptureLabels425::Start(UWorld* World,const FString& Directory,bool Boundary)
+bool FAnomalyCaptureLabels425::Start(UWorld* World,const FString& Directory,bool Boundary,int32 InTargetFps,bool bInPace)
 {
     if (!World || !World->IsGameWorld() || !World->GetGameViewport() || !World->GetGameViewport()->Viewport) { return false; }
     UAnomalyAutoInjectorSubsystem* Auto = World->GetSubsystem<UAnomalyAutoInjectorSubsystem>();
@@ -111,7 +109,8 @@ bool FAnomalyCaptureLabels425::Start(UWorld* World,const FString& Directory,bool
     if (!AnomalyHostDepth425::Admit(World,Directory)) { return false; }
     AnomalyPrivate425::Start(World,Directory);
     Owner = World; Output = Directory; RunEpoch = ++CaptureEpoch425; Size = World->GetGameViewport()->Viewport->GetSizeXY();
-    Started = FPlatformTime::Seconds(); SavedFixed = FApp::UseFixedTimeStep(); SavedDelta = FApp::GetFixedDeltaTime(); SavedPace = CapturePace425;
+    TargetFps = FMath::Max(1, InTargetFps); bPaceConfigured = bInPace;
+    Started = FPlatformTime::Seconds(); SavedFixed = FApp::UseFixedTimeStep(); SavedDelta = FApp::GetFixedDeltaTime();
     SavedEnabled = Auto->IsEnabled(); SavedRunning = Auto->IsRunning(); SavedSeed = Auto->GetSeed(); SavedMax = Auto->GetMaxConcurrent(); SavedPersist = Auto->GetPersist(); SavedIds = Auto->GetEnabledIds();
     Auto->GetIntervalRange(SavedIntervalMin,SavedIntervalMax); Auto->GetHoldRange(SavedHoldMin,SavedHoldMax);
     Initialized = true;
@@ -165,7 +164,7 @@ bool FAnomalyCaptureLabels425::Start(UWorld* World,const FString& Directory,bool
     {
         AnomalyLodNatural425::BeginSession(World, true);
     }
-    FApp::SetFixedDeltaTime(1.0/30.0); FApp::SetUseFixedTimeStep(true); CapturePace425 = 1;
+    FApp::SetFixedDeltaTime(1.0 / (double)TargetFps); FApp::SetUseFixedTimeStep(true);
     PrepareHandle = FWorldDelegates::OnWorldPreActorTick.AddRaw(this,&FAnomalyCaptureLabels425::Prepare);
     return !Failed();
 }
@@ -200,7 +199,7 @@ void FAnomalyCaptureLabels425::Prepare(UWorld* World,ELevelTick TickType,float D
     }
 }
 
-bool FAnomalyCaptureLabels425::Snapshot(UWorld* World,uint64 Request)
+bool FAnomalyCaptureLabels425::Snapshot(UWorld* World,uint64 Request,bool bPaceApplied)
 {
     if (World != Owner.Get() || Pending.Contains(Request) || Pending.Num() >= 8 || Failed()) { return false; }
     UAnomalyAutoInjectorSubsystem* Auto = World->GetSubsystem<UAnomalyAutoInjectorSubsystem>();
@@ -218,7 +217,7 @@ bool FAnomalyCaptureLabels425::Snapshot(UWorld* World,uint64 Request)
         Row->SetBoolField(TEXT("move_input_ignored"),!PC || PC->IsMoveInputIgnored());
         Row->SetBoolField(TEXT("look_input_ignored"),!PC || PC->IsLookInputIgnored());
     }
-    Row->SetNumberField(TEXT("pace"),CapturePace425); Row->SetNumberField(TEXT("tick_order"),0);
+    Row->SetNumberField(TEXT("pace"),bPaceApplied ? 1 : 0); Row->SetNumberField(TEXT("tick_order"),0);
     Row->SetBoolField(TEXT("fixed_step"),FApp::UseFixedTimeStep());
     Row->SetObjectField(TEXT("census"),MaskOwner->State());
     if (Street) { Row->SetObjectField(TEXT("sweep"),Street->Describe(int32(Request-1))); Row->SetObjectField(TEXT("custom_depth"),Street->DepthSample()); }
@@ -448,7 +447,7 @@ void FAnomalyCaptureLabels425::Abort()
     if (Failure.IsEmpty()) { Failure=TEXT("Label initialization failed"); }
     Stop(0,0,false);
 }
-void FAnomalyCaptureLabels425::Stop(int32 Written,int32 Dropped,bool Complete,bool StoppedByUser)
+void FAnomalyCaptureLabels425::Stop(int32 Written,int32 Dropped,bool Complete,bool StoppedByUser,const FAnomalyPacingReport425* Pacing)
 {
     if (!Initialized) { return; }
     Initialized=false;
@@ -467,6 +466,29 @@ void FAnomalyCaptureLabels425::Stop(int32 Written,int32 Dropped,bool Complete,bo
     if (!SessionGlobals.Stop()) { Failure=TEXT("Session global restoration failed"); }
     auto Summary=SessionGlobals.Summary();
     Summary->SetNumberField(TEXT("label_transition_camera_clipping_unconfirmed_entries"),AnomalyTransitionCounts425::CameraUnconfirmedEntries(Transitions));
+    FAnomalyPacingReport425 EffectivePacing;
+    if (Pacing)
+    {
+        EffectivePacing = *Pacing;
+    }
+    else
+    {
+        EffectivePacing.bPaced = bPaceConfigured;
+        EffectivePacing.TargetFps = TargetFps;
+        EffectivePacing.SustainedWallFps = (double)TargetFps;
+        EffectivePacing.StampedFps = (double)TargetFps;
+    }
+    Summary->SetNumberField(TEXT("target_fps"), EffectivePacing.TargetFps);
+    Summary->SetNumberField(TEXT("sustained_wall_fps"), EffectivePacing.SustainedWallFps);
+    Summary->SetNumberField(TEXT("speed_ratio"), EffectivePacing.SpeedRatio);
+    Summary->SetNumberField(TEXT("game_wall_speed"), EffectivePacing.GameWallSpeed);
+    Summary->SetNumberField(TEXT("stamped_fps"), EffectivePacing.StampedFps);
+    Summary->SetNumberField(TEXT("game_clock_speed_ratio"), EffectivePacing.GameClockSpeedRatio);
+    Summary->SetBoolField(TEXT("paced"), EffectivePacing.bPaced);
+    Summary->SetStringField(TEXT("content_clock"), TEXT("game"));
+    Summary->SetBoolField(TEXT("slower_than_realtime"), EffectivePacing.bSlowerThanRealtime);
+    Summary->SetNumberField(TEXT("slow_ticks_under_target_fps"), EffectivePacing.SlowTicksUnderTarget);
+    Summary->SetNumberField(TEXT("max_tick_wall_ms"), EffectivePacing.MaxTickWallMs);
     if (!CaptureFreePlay425) { FFileHelper::SaveStringToFile(Json425(Summary),*(Output/TEXT("run_summary.json")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM); }
     TArray<TSharedPtr<FJsonValue>> Owners;
     if (MaskOwner)
@@ -481,7 +503,7 @@ void FAnomalyCaptureLabels425::Stop(int32 Written,int32 Dropped,bool Complete,bo
     if (AnomalyCaptureC2::Evidence()) { FFileHelper::SaveStringToFile(PrivateState,*(Output/TEXT("private-availability.json")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM); }
     const bool Restored = !MaskOwner || MaskOwner->Restore();
     if (!Restored || (Street && !Street->Stop())) { Failure = TEXT("Stencil restoration failed"); }
-    FApp::SetFixedDeltaTime(SavedDelta); FApp::SetUseFixedTimeStep(SavedFixed); CapturePace425 = SavedPace;
+    FApp::SetFixedDeltaTime(SavedDelta); FApp::SetUseFixedTimeStep(SavedFixed);
     if (bSavedDynRes)
     {
         if (IConsoleVariable* DynRes = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DynamicRes.OperationMode")))
@@ -512,7 +534,7 @@ void FAnomalyCaptureLabels425::Stop(int32 Written,int32 Dropped,bool Complete,bo
     Annotation.Video.FramesDir=CaptureFreePlay425 ? TEXT("Actual_Frames") : TEXT("."); Annotation.Video.ResolutionW=Size.X; Annotation.Video.ResolutionH=Size.Y;
     Annotation.Video.VideoPath=CaptureFreePlay425 ? FString::Printf(TEXT("Video_Clip/%s.mp4"),*Annotation.SessionId) : FString();
     Annotation.Transitions=Transitions;
-    Annotation.Video.TotalFrames=Written; Annotation.Video.Fps=30; Annotation.Video.TargetFps=30;
+    Annotation.Video.TotalFrames=Written; Annotation.Video.Fps=TargetFps; Annotation.Video.TargetFps=TargetFps;
     for (const auto& Event:SortedEvents)
     {
         auto E=AnnotationEvents[Event->GetStringField(TEXT("event_id"))]; E.FrameIndices.Sort(); E.InjectedFrameIndices.Sort();

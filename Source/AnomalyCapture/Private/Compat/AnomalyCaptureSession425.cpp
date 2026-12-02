@@ -18,6 +18,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformProcess.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
@@ -30,10 +31,26 @@
 #include "Settings/LevelEditorPlaySettings.h"
 #endif
 
-bool FAnomalyCaptureSession425::Start(UWorld* World, const FString& Directory, int32 InCount, bool bInPng)
+bool FAnomalyCaptureSession425::Start(UWorld* World, const FString& Directory, int32 InCount, bool bInPng, int32 InTargetFps, bool bInPace)
 {
     FreePlay=AnomalyCaptureC2::FreePlay();
     UsePng=bInPng;
+    TargetFps = FMath::Max(1, InTargetFps);
+    bPaceCapture = bInPace;
+    bPaceInitialized = false;
+    NextPaceWallTarget = 0.0;
+    CaptureGameTicks = 0;
+    TicksAtFirstArm = -1;
+    TicksAtLastArm = -1;
+    FirstArmWallSeconds = -1.0;
+    LastArmWallSeconds = -1.0;
+    FirstFrameGameSeconds = -1.0;
+    LastFrameGameSeconds = -1.0;
+    PrevCaptureTickWall = -1.0;
+    SlowTicksUnderTarget = 0;
+    MaxTickWallMs = 0.0;
+    bEarlyRatioWarned = false;
+    PacingReport = FAnomalyPacingReport425();
     if (Running || !World || !World->IsGameWorld() || (FreePlay ? InCount<0 : InCount<1 || InCount>8192) || FPaths::IsRelative(Directory) || IFileManager::Get().DirectoryExists(*Directory)) { return false; }
     if (!IFileManager::Get().MakeDirectory(*Directory, true)) { return false; }
     if (FreePlay && (!IFileManager::Get().MakeDirectory(*(Directory/TEXT("Actual_Frames")),true) || !IFileManager::Get().MakeDirectory(*(Directory/TEXT("target_mask")),true))) { return false; }
@@ -44,7 +61,7 @@ bool FAnomalyCaptureSession425::Start(UWorld* World, const FString& Directory, i
     if (AnomalyCaptureC2::Enabled())
     {
         Labels = MakeUnique<FAnomalyCaptureLabels425>();
-        if (!Labels->Start(World, Directory, AnomalyCaptureC2::Boundary()))
+        if (!Labels->Start(World, Directory, AnomalyCaptureC2::Boundary(), TargetFps, bPaceCapture))
         {
             Labels->Abort();
             const FString FailText = Labels->FailureReason().IsEmpty() ? TEXT("Label initialization failed") : Labels->FailureReason();
@@ -57,17 +74,108 @@ bool FAnomalyCaptureSession425::Start(UWorld* World, const FString& Directory, i
     }
     Output = Directory; Count = InCount; Requested = Completed = Failures = 0; NextId = 1;
     Writes.Empty(); Rows.Empty(); Running = true; Started = FPlatformTime::Seconds();
+    if (bPaceCapture && TargetFps > 0 && FApp::UseFixedTimeStep())
+    {
+        bPaceInitialized = true;
+        NextPaceWallTarget = Started + (1.0 / (double)TargetFps);
+    }
     Draining = false; DrainStarted = 0; LastProgress=Started;
     PeakPendingWrites = WriterDrains = 0;
     RHI = GDynamicRHI ? GDynamicRHI->GetName() : TEXT("unknown");
     Diagnostic=MakeUnique<FAnomalyCaptureDiagnostic425>(); Diagnostic->Start(World,Output);
-    UE_LOG(LogAnomalyCapture, Log, TEXT("Capture425: start RHI=%s frames=%d native=viewport labels=paired_when_enabled masks=live_targets_when_enabled"), *RHI, Count);
+    UE_LOG(LogAnomalyCapture, Log, TEXT("Capture425: start RHI=%s frames=%d fps=%d pace=%s native=viewport labels=paired_when_enabled masks=live_targets_when_enabled"),
+        *RHI, Count, TargetFps, bPaceCapture ? TEXT("on") : TEXT("off"));
     return true;
+}
+
+bool FAnomalyCaptureSession425::PaceThisTick()
+{
+    if (!bPaceCapture || TargetFps <= 0 || !FApp::UseFixedTimeStep())
+    {
+        return false;
+    }
+    const double Period = 1.0 / (double)TargetFps;
+    const double Now = FPlatformTime::Seconds();
+    if (!bPaceInitialized)
+    {
+        bPaceInitialized = true;
+        NextPaceWallTarget = Now + Period;
+        return true;
+    }
+    if (Now < NextPaceWallTarget)
+    {
+        const double Coarse = NextPaceWallTarget - Now - 0.0015;
+        if (Coarse > 0.0)
+        {
+            FPlatformProcess::SleepNoStats((float)Coarse);
+        }
+        while (FPlatformTime::Seconds() < NextPaceWallTarget)
+        {
+            FPlatformProcess::SleepNoStats(0.0f);
+        }
+        NextPaceWallTarget += Period;
+    }
+    else
+    {
+        NextPaceWallTarget = Now + Period;
+    }
+    return true;
+}
+
+void FAnomalyCaptureSession425::ComputePacingReport()
+{
+    PacingReport = FAnomalyPacingReport425();
+    PacingReport.bPaced = bPaceCapture;
+    PacingReport.TargetFps = TargetFps;
+    PacingReport.SustainedWallFps = (double)TargetFps;
+    PacingReport.SpeedRatio = 1.0;
+    PacingReport.GameWallSpeed = 1.0;
+    PacingReport.StampedFps = (double)TargetFps;
+    PacingReport.GameClockSpeedRatio = 1.0;
+    PacingReport.SlowTicksUnderTarget = SlowTicksUnderTarget;
+    PacingReport.MaxTickWallMs = MaxTickWallMs;
+
+    const double GameSpan = (TargetFps > 0 && TicksAtFirstArm >= 0 && TicksAtLastArm > TicksAtFirstArm)
+        ? (double)(TicksAtLastArm - TicksAtFirstArm) / (double)TargetFps : 0.0;
+    const double WallSpan = (FirstArmWallSeconds >= 0.0) ? (LastArmWallSeconds - FirstArmWallSeconds) : 0.0;
+    const double GameClockSpan = (FirstFrameGameSeconds >= 0.0) ? (LastFrameGameSeconds - FirstFrameGameSeconds) : 0.0;
+    if (Requested >= 2 && GameSpan > KINDA_SMALL_NUMBER && WallSpan > KINDA_SMALL_NUMBER)
+    {
+        PacingReport.bValid = true;
+        PacingReport.SpeedRatio = WallSpan / GameSpan;
+        PacingReport.GameWallSpeed = GameSpan / WallSpan;
+        PacingReport.SustainedWallFps = (double)TargetFps / PacingReport.SpeedRatio;
+        if (GameClockSpan > KINDA_SMALL_NUMBER)
+        {
+            PacingReport.GameClockSpeedRatio = WallSpan / GameClockSpan;
+        }
+        PacingReport.bSlowerThanRealtime = (PacingReport.SpeedRatio > 1.02);
+        if (PacingReport.bSlowerThanRealtime)
+        {
+            UE_LOG(LogAnomalyCapture, Warning,
+                TEXT("Capture425: live capture ran slow (sustained %.3f of target %d fps, ratio %.3f, slow_ticks=%d, max_tick_ms=%.1f) - video.fps stamped at target %d and plays natural."),
+                PacingReport.SustainedWallFps, TargetFps, PacingReport.SpeedRatio, SlowTicksUnderTarget, MaxTickWallMs, TargetFps);
+        }
+        else if (PacingReport.SpeedRatio < 0.98)
+        {
+            UE_LOG(LogAnomalyCapture, Log,
+                TEXT("Capture425: ran faster than %d fps wall-clock (sustained %.3f fps, ratio %.3f, pace=%s) - video.fps stays %d."),
+                TargetFps, PacingReport.SustainedWallFps, PacingReport.SpeedRatio, bPaceCapture ? TEXT("on") : TEXT("off"), TargetFps);
+        }
+    }
+    UE_LOG(LogAnomalyCapture, Log,
+        TEXT("Capture425: pacing=%s | clock=game | target=%d fps | sustained=%.3f fps | ratio=%.3f | game_wall_speed=%.3f | stamped=%.3f | legacyRatio=%.7f | slow_ticks=%d | max_tick_ms=%.1f"),
+        bPaceCapture ? TEXT("on") : TEXT("off"), TargetFps,
+        PacingReport.SustainedWallFps, PacingReport.SpeedRatio, PacingReport.GameWallSpeed,
+        PacingReport.StampedFps, PacingReport.GameClockSpeedRatio,
+        SlowTicksUnderTarget, MaxTickWallMs);
 }
 
 void FAnomalyCaptureSession425::Tick(UWorld* World,ELevelTick TickType,FName Hook)
 {
     if (!Running) { return; }
+    const bool bPacedThisTick = PaceThisTick();
+    ++CaptureGameTicks;
     Diagnostic->Tick(TickType,Hook);
     if (!Draining && FPlatformTime::Seconds() - Started < 3.0) { return; }
     FAnomalyCapturedFrame Frame;
@@ -156,13 +264,47 @@ void FAnomalyCaptureSession425::Tick(UWorld* World,ELevelTick TickType,FName Hoo
     }
     if ((Count==0 || Requested < Count) && (!Labels || Labels->Ready()) && Backend->RequestFrame(World, NextId))
     {
+        const double ArmWallNow = FPlatformTime::Seconds();
+        if (PrevCaptureTickWall >= 0.0)
+        {
+            const double WallDt = ArmWallNow - PrevCaptureTickWall;
+            MaxTickWallMs = FMath::Max(MaxTickWallMs, WallDt * 1000.0);
+            if (TargetFps > 0 && WallDt > (1.0 / (double)TargetFps) * 1.05)
+            {
+                ++SlowTicksUnderTarget;
+            }
+        }
+        PrevCaptureTickWall = ArmWallNow;
+        if (FirstArmWallSeconds < 0.0)
+        {
+            FirstArmWallSeconds = ArmWallNow;
+            TicksAtFirstArm = CaptureGameTicks;
+            FirstFrameGameSeconds = World->GetTimeSeconds();
+        }
+        LastArmWallSeconds = ArmWallNow;
+        TicksAtLastArm = CaptureGameTicks;
+        LastFrameGameSeconds = World->GetTimeSeconds();
+
         Diagnostic->Requested(NextId,GFrameCounter);
-        if (Labels && !Labels->Snapshot(World, NextId))
+        if (Labels && !Labels->Snapshot(World, NextId, bPacedThisTick))
         {
             if (FailureReason.IsEmpty()) { FailureReason = TEXT("Label snapshot failed"); }
             ++Failures;
         }
         ++NextId; ++Requested;
+        if (!bEarlyRatioWarned && Requested >= 30 && TicksAtLastArm > TicksAtFirstArm && TargetFps > 0)
+        {
+            const double GameSpan = (double)(TicksAtLastArm - TicksAtFirstArm) / (double)TargetFps;
+            const double WallSpan = LastArmWallSeconds - FirstArmWallSeconds;
+            if (GameSpan > KINDA_SMALL_NUMBER && WallSpan / GameSpan > 1.02)
+            {
+                bEarlyRatioWarned = true;
+                const double Ratio = WallSpan / GameSpan;
+                UE_LOG(LogAnomalyCapture, Warning,
+                    TEXT("Capture425: live capture running slow (~%.1f of %d fps, ratio %.2f) - pacing cannot speed up heavy views; video is stamped at target %d fps and plays natural."),
+                    (double)TargetFps / Ratio, TargetFps, Ratio, TargetFps);
+            }
+        }
         if (Labels) { Labels->SetNext(Requested); }
     }
 }
@@ -190,10 +332,11 @@ void FAnomalyCaptureSession425::Stop()
     const bool HadLabels = bool(Labels);
     const bool UserStopped=FreePlay && Draining;
     const bool NormalEnd=(Count>0 && Completed==Count) || (UserStopped && Completed==Requested);
+    ComputePacingReport();
     FString FailText;
     if (Labels)
     {
-        Labels->Stop(Completed, Dropped, NormalEnd, UserStopped);
+        Labels->Stop(Completed, Dropped, NormalEnd, UserStopped, &PacingReport);
         LabelsFailed = Labels->Failed();
         FailText = Labels->FailureReason();
         LabelsPassed = !Labels->Failed() && Dropped == 0 && NormalEnd;

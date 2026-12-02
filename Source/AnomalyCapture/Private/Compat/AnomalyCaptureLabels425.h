@@ -11,16 +11,31 @@
 #include "AnomalyAnnotation425.h"
 #include "AnomalyCameraSession425.h"
 
+struct FAnomalyPacingReport425
+{
+    bool bValid = false;
+    bool bPaced = true;
+    int32 TargetFps = 30;
+    double SustainedWallFps = 30.0;
+    double SpeedRatio = 1.0;
+    double GameWallSpeed = 1.0;
+    double StampedFps = 30.0;
+    double GameClockSpeedRatio = 1.0;
+    bool bSlowerThanRealtime = false;
+    int32 SlowTicksUnderTarget = 0;
+    double MaxTickWallMs = 0.0;
+};
+
 class FAnomalyCaptureLabels425
 {
 public:
-    bool Start(UWorld* World, const FString& Directory, bool Boundary);
+    bool Start(UWorld* World, const FString& Directory, bool Boundary, int32 InTargetFps = 30, bool bInPace = true);
     void SetNext(int32 Index) { Next = Index; }
-    bool Snapshot(UWorld* World, uint64 Request);
+    bool Snapshot(UWorld* World, uint64 Request, bool bPaceApplied);
     bool Observe(const FAnomalyCapturedFrame& Frame);
     bool Ready() const { return Prepared == Next && (!Street || Street->Ready(Next)); }
     bool Pair(const FAnomalyLabelKey425& Key, const FString& File);
-    void Stop(int32 Written, int32 Dropped, bool Complete, bool StoppedByUser=false);
+    void Stop(int32 Written, int32 Dropped, bool Complete, bool StoppedByUser = false, const FAnomalyPacingReport425* Pacing = nullptr);
     void Abort();
     uint64 Epoch() const { return RunEpoch; }
     bool Failed() const { return !Failure.IsEmpty(); }
@@ -43,7 +58,8 @@ private:
     int32 Prepared = -1;
     bool BoundaryOnly = false;
     bool SavedFixed = false;
-    int32 SavedPace = 1;
+    int32 TargetFps = 30;
+    bool bPaceConfigured = true;
     double SavedDelta = 0;
     double Started = 0;
     TMap<uint64, TSharedPtr<FJsonObject>> Pending;
