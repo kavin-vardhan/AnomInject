@@ -395,8 +395,7 @@ namespace
 			const bool bInFrustum = AnomalyViewport::IsComponentInFrustum(View, Mesh);
 			const bool bDrawn = IsRecentlyRendered425(World, Mesh, FrameSeconds);
 			const bool bBehind = FVector::DotProduct(Forward, Mesh->Bounds.Origin - View.Origin) < 0.0f;
-			const bool bFarEvict = (!bInFrustum || !bDrawn)
-				&& (DistCm > S.PreLockMaxDistCm + 1500.0f || (bBehind && DistCm > 2500.0f));
+			const bool bFarEvict = AnomalyLodPreLockRule::ShouldEvictPreLockEntry(bInFrustum, bDrawn, bBehind, DistCm, S);
 			if (bHiddenOrInvalid || bFarEvict)
 			{
 				if (Mesh->ForcedLodModel != E.SavedForcedLod)
@@ -404,6 +403,55 @@ namespace
 					Mesh->SetForcedLodModel(E.SavedForcedLod);
 				}
 				NS.PreLockPool.RemoveAtSwap(i);
+			}
+		}
+
+		struct FBehindEvictCand
+		{
+			int32 Index = -1;
+			float DistCm = 0.0f;
+		};
+		int32 BehindOrSideCount = 0;
+		TArray<FBehindEvictCand> Evictable;
+		for (int32 i = 0; i < NS.PreLockPool.Num(); ++i)
+		{
+			const UStaticMeshComponent* Mesh = NS.PreLockPool[i].Mesh.Get();
+			if (!Mesh) { continue; }
+			const FVector ToMesh = (Mesh->Bounds.Origin - View.Origin).GetSafeNormal();
+			const float ForwardDot = FVector::DotProduct(Forward, ToMesh);
+			if (!AnomalyLodPreLockRule::IsInAheadCone(ForwardDot, S))
+			{
+				++BehindOrSideCount;
+				const bool bInFrustum = AnomalyViewport::IsComponentInFrustum(View, Mesh);
+				const bool bDrawn = IsRecentlyRendered425(World, Mesh, FrameSeconds);
+				if (!bInFrustum || !bDrawn)
+				{
+					Evictable.Add({ i, GetDistanceToBoundsCm425(View.Origin, Mesh) });
+				}
+			}
+		}
+		if (BehindOrSideCount > S.MaxBehindOrSidePreLocked && Evictable.Num() > 0)
+		{
+			Evictable.Sort([](const FBehindEvictCand& A, const FBehindEvictCand& B) { return A.DistCm > B.DistCm; });
+			const int32 ToDrop = FMath::Min(BehindOrSideCount - S.MaxBehindOrSidePreLocked, Evictable.Num());
+			TArray<int32> DropIndices;
+			DropIndices.Reserve(ToDrop);
+			for (int32 k = 0; k < ToDrop; ++k)
+			{
+				DropIndices.Add(Evictable[k].Index);
+			}
+			DropIndices.Sort([](int32 A, int32 B) { return A > B; });
+			for (int32 Idx : DropIndices)
+			{
+				FPreLockEntry425& E = NS.PreLockPool[Idx];
+				if (UStaticMeshComponent* Mesh = E.Mesh.Get())
+				{
+					if (Mesh->ForcedLodModel != E.SavedForcedLod)
+					{
+						Mesh->SetForcedLodModel(E.SavedForcedLod);
+					}
+				}
+				NS.PreLockPool.RemoveAtSwap(Idx);
 			}
 		}
 	}
@@ -416,10 +464,25 @@ namespace
 		{
 			return;
 		}
+		const FVector Forward = View.Rotation.Vector();
+		int32 BehindOrSideCount = 0;
+		for (const FPreLockEntry425& Existing : NS.PreLockPool)
+		{
+			if (const UStaticMeshComponent* ExMesh = Existing.Mesh.Get())
+			{
+				const FVector ToEx = (ExMesh->Bounds.Origin - View.Origin).GetSafeNormal();
+				const float ExDot = FVector::DotProduct(Forward, ToEx);
+				if (!AnomalyLodPreLockRule::IsInAheadCone(ExDot, S))
+				{
+					++BehindOrSideCount;
+				}
+			}
+		}
 		struct FScoredCand
 		{
 			int32 Index = -1;
 			float DistCm = 0.0f;
+			bool bAhead = false;
 			AnomalyLodPreLockRule::EPreLockReason Reason = AnomalyLodPreLockRule::EPreLockReason::NotEligible;
 		};
 		TArray<FScoredCand> Ready;
@@ -458,15 +521,29 @@ namespace
 			const AnomalyLodPreLockRule::EPreLockReason Reason = AnomalyLodPreLockRule::EvaluatePreLock(In, S);
 			if (Reason != AnomalyLodPreLockRule::EPreLockReason::NotEligible)
 			{
-				Ready.Add({ i, DistCm, Reason });
+				const FVector ToMesh = (Mesh->Bounds.Origin - View.Origin).GetSafeNormal();
+				const float ForwardDot = FVector::DotProduct(Forward, ToMesh);
+				const bool bAhead = AnomalyLodPreLockRule::IsInAheadCone(ForwardDot, S);
+				Ready.Add({ i, DistCm, bAhead, Reason });
 			}
 		}
-		Ready.Sort([](const FScoredCand& A, const FScoredCand& B) { return A.DistCm < B.DistCm; });
+		Ready.Sort([](const FScoredCand& A, const FScoredCand& B)
+		{
+			if (A.bAhead != B.bAhead)
+			{
+				return A.bAhead;
+			}
+			return A.DistCm < B.DistCm;
+		});
 
 		int32 Added = 0;
 		for (const FScoredCand& SC : Ready)
 		{
-			if (NS.PreLockPool.Num() >= S.MaxPreLocked) { break; }
+			if (!AnomalyLodPreLockRule::CanPreLockInPool(NS.PreLockPool.Num(), BehindOrSideCount, SC.bAhead, S))
+			{
+				if (NS.PreLockPool.Num() >= S.MaxPreLocked) { break; }
+				continue;
+			}
 			const FCachedCandidate425& C = NS.Candidates[SC.Index];
 			UStaticMeshComponent* Mesh = C.Mesh.Get();
 			if (!Mesh) { continue; }
@@ -499,13 +576,18 @@ namespace
 			Entry.LockedAtFrame = GFrameCounter;
 			Mesh->SetForcedLodModel(C.CoarsestLod + 1);
 			NS.PreLockPool.Add(MoveTemp(Entry));
+			if (!SC.bAhead)
+			{
+				++BehindOrSideCount;
+			}
 			++Added;
 		}
 		if (Added > 0)
 		{
+			const int32 AheadCount = NS.PreLockPool.Num() - BehindOrSideCount;
 			UE_LOG(LogAnomaly, Log,
-				TEXT("lod_popping(natural425): PRE-LOCKED +%d mesh(es) (pool=%d/%d, init=%d)."),
-				Added, NS.PreLockPool.Num(), S.MaxPreLocked, bCaptureStartInit ? 1 : 0);
+				TEXT("lod_popping(natural425): PRE-LOCKED +%d mesh(es) (pool=%d/%d ahead=%d behind_or_side=%d init=%d)."),
+				Added, NS.PreLockPool.Num(), S.MaxPreLocked, AheadCount, BehindOrSideCount, bCaptureStartInit ? 1 : 0);
 		}
 	}
 
@@ -513,7 +595,7 @@ namespace
 		const AnomalyLod::FLodViewScope425& Scope, const FMotion425& Motion,
 		const UAnomalyAutoInjectorSubsystem* Auto, const UStaticMeshComponent* Mesh, const FObjectKey& Key,
 		int32 CoarsestLod, int32 CoarsestTris, const int32 (&Triangles)[AnomalyLod::MaxLodEntries],
-		bool bWasOffScreen, const AnomalyLodPreLockRule::FSettings& S, float& OutScore)
+		bool bWasOffScreen, bool bWasPreLocked, const AnomalyLodPreLockRule::FSettings& S, float& OutScore)
 	{
 		OutScore = 0.0f;
 		if (!Mesh || !Mesh->IsRegistered() || !Mesh->IsVisible()) { return "not_rendering"; }
@@ -540,12 +622,14 @@ namespace
 		bool bCensusActive = false;
 		bool bHasCensusSample = false;
 		int32 CensusAge = -1;
+		int32 CensusWindow = 0;
 		float CensusDrawnPct = -1.0f;
 		bool bCensusZero = false;
 		if (Auto && Auto->HasCensusProvider())
 		{
 			bCensusActive = true;
 			const FAnomalyCensusOpinion Op = Auto->QueryCensusOpinion(Owner);
+			CensusWindow = FMath::Max(0, Op.WindowTicks);
 			if (Op.Decision == EAnomalyCensusDecision::ExcludedZero)
 			{
 				bHasCensusSample = true;
@@ -583,9 +667,11 @@ namespace
 		P.bCensusActive = bCensusActive;
 		P.bHasCensusSample = bHasCensusSample;
 		P.CensusAgeFrames = CensusAge;
+		P.CensusWindowFrames = CensusWindow;
 		P.CensusDrawnPct = CensusDrawnPct;
 		P.bCensusExcludedZero = bCensusZero;
 		P.bWasOffScreen = bWasOffScreen;
+		P.bWasPreLocked = bWasPreLocked;
 
 		const char* Why = AnomalyLodPreLockRule::EvaluatePromoteRefusal(P, S);
 		if (!Why)
@@ -626,7 +712,7 @@ namespace
 			if (!Mesh || Mesh->GetOwner() != Actor) { continue; }
 			float Score = 0.0f;
 			const char* Why = EvaluateEntryPromotion425(World, View, Scope, Motion, Auto, Mesh, E.Key,
-				E.CoarsestLod, E.CoarsestTris, E.Triangles, E.bWasOffScreen, S, Score);
+				E.CoarsestLod, E.CoarsestTris, E.Triangles, E.bWasOffScreen, true, S, Score);
 			if (!Why && Score > BestScore)
 			{
 				BestScore = Score;
@@ -662,7 +748,7 @@ namespace
 				if (!Mesh || Mesh->GetOwner() != Actor || Mesh->ForcedLodModel != 0 || IsKeyInPoolOrPostPop425(NS, C.Key)) { continue; }
 				float Score = 0.0f;
 				const char* Why = EvaluateEntryPromotion425(World, View, Scope, Motion, Auto, Mesh, C.Key,
-					C.CoarsestLod, C.CoarsestTris, C.Triangles, false, S, Score);
+					C.CoarsestLod, C.CoarsestTris, C.Triangles, false, false, S, Score);
 				if (!Why && Score > BestScore)
 				{
 					BestScore = Score;
@@ -896,7 +982,7 @@ int32 AnomalyLodNatural425::CollectPromotableActors(UWorld* World, TArray<AActor
 		if (!Mesh || !Owner || Seen.Contains(Owner) || IsActorTargetedByOtherLiveFire425(World, Owner)) { continue; }
 		float Score = 0.0f;
 		const char* Why = EvaluateEntryPromotion425(World, View, Scope, Motion, Auto, Mesh, E.Key,
-			E.CoarsestLod, E.CoarsestTris, E.Triangles, E.bWasOffScreen, S, Score);
+			E.CoarsestLod, E.CoarsestTris, E.Triangles, E.bWasOffScreen, true, S, Score);
 		if (!Why)
 		{
 			Seen.Add(Owner);
@@ -917,7 +1003,7 @@ int32 AnomalyLodNatural425::CollectPromotableActors(UWorld* World, TArray<AActor
 			}
 			float Score = 0.0f;
 			const char* Why = EvaluateEntryPromotion425(World, View, Scope, Motion, Auto, Mesh, C.Key,
-				C.CoarsestLod, C.CoarsestTris, C.Triangles, false, S, Score);
+				C.CoarsestLod, C.CoarsestTris, C.Triangles, false, false, S, Score);
 			if (!Why)
 			{
 				Seen.Add(Owner);
