@@ -35,6 +35,7 @@
 #include "AnomalySelectorSubsystem.h"
 #include "AnomalyAutoInjectorSubsystem.h"
 #include "AnomalyViewport.h"
+#include "AnomalyDefaults.h"
 #include "AnomalyCaptureSubsystem.h"
 #include "Modules/ModuleManager.h"
 #include "Dom/JsonObject.h"
@@ -713,10 +714,14 @@ void UAnomalyControlServerSubsystem::HandleMessage(FControlConn& Conn, const TSh
         auto* Auto=World ? World->GetSubsystem<UAnomalyAutoInjectorSubsystem>() : nullptr;
         if (!HasSeed && Auto) { Seed=Auto->GetSeed(); }
         TArray<FString> Routes=Auto ? Auto->GetEnabledIds() : TArray<FString>();
+        if (Directory.IsEmpty()) { Directory = AnomalyDefaults::GetDefaultCaptureOutputDir(); }
+        const bool bFormatOk = Format.IsEmpty() || Format.Equals(TEXT("png"), ESearchCase::IgnoreCase)
+            || Format.Equals(TEXT("jpeg"), ESearchCase::IgnoreCase) || Format.Equals(TEXT("jpg"), ESearchCase::IgnoreCase);
+        const bool bUsePng = Format.IsEmpty() || Format.Equals(TEXT("png"), ESearchCase::IgnoreCase);
         if (!Capture || !Auto) { Error=TEXT("Capture subsystem unavailable"); }
-        else if ((!Format.IsEmpty() && !Format.Equals(TEXT("png"),ESearchCase::IgnoreCase)) ||
+        else if (!bFormatOk ||
             !Anomaly.IsEmpty() || !Target.IsEmpty() || Height!=0 || Msg->HasField(TEXT("targetArgs")) ||
-            Msg->HasField(TEXT("outputWidth"))) { Error=TEXT("4.25 requires native PNG auto capture"); }
+            Msg->HasField(TEXT("outputWidth"))) { Error=TEXT("4.25 requires native PNG or JPEG auto capture"); }
         else if (!FMath::IsFinite(Seed) || Seed<MIN_int32 || Seed>MAX_int32 || Seed!=double(int32(Seed))) { Error=TEXT("Invalid seed"); }
         else if (!FMath::IsFinite(MaxFrames) || MaxFrames<0 || MaxFrames>MAX_int32 || MaxFrames!=double(int32(MaxFrames)) ||
             (Msg->HasField(TEXT("maxFrames")) && !HasFrames) ||
@@ -725,7 +730,7 @@ void UAnomalyControlServerSubsystem::HandleMessage(FControlConn& Conn, const TSh
         else
         {
             const FString Session=Directory/FString::Printf(TEXT("session_%s_%lld"),*FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")),FDateTime::UtcNow().GetTicks());
-            Capture->StartFreePlayRun(Session,int32(Seed),int32(MaxFrames),Routes,Error);
+            Capture->StartFreePlayRun(Session,int32(Seed),int32(MaxFrames),Routes,Error,bUsePng);
         }
         if (!Error.IsEmpty())
         {

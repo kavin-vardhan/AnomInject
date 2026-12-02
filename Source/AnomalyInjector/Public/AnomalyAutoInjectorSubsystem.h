@@ -47,7 +47,7 @@ class ANOMALYINJECTOR_API UAnomalyAutoInjectorSubsystem : public UAnomalyTickabl
 	GENERATED_BODY()
 
 public:
-	static constexpr int32 NumPoolKeys = 11;
+	static constexpr int32 NumPoolKeys = 10;
 
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
@@ -73,6 +73,7 @@ public:
 		FAnomalyCensusFireReportFn InFireReport, int32 InWaitBudgetTicks);
 	void ClearCensusProvider();
 	bool HasCensusProvider() const { return (bool)CensusQuery; }
+	FAnomalyCensusOpinion QueryCensusOpinion(const AActor* Actor) const;
 
 	int32 RevertAllLiveFires();
 
@@ -155,6 +156,8 @@ private:
 	bool bEnabled = false;
 
 	bool bRunning = false;
+
+	bool bAutoOwnedNaturalLod = false;
 
 	FDelegateHandle DebugDrawHandle;
 

@@ -2,7 +2,7 @@
 
 namespace AnomalyWriteQueue425
 {
-    constexpr int MaxPending = 4;
+    constexpr int MaxPending = 12;
 
     template <typename Queue, typename Consume>
     int MakeRoom(Queue& Writes, Consume ConsumeResult)

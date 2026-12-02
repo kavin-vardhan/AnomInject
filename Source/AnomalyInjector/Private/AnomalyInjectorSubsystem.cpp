@@ -40,9 +40,7 @@
 #endif
 #include "Anomalies/Anomaly_LightingMismatch.h"
 #include "Anomalies/Anomaly_LodCorruption.h"
-#if ANOMALY_ENGINE_51
 #include "Anomalies/Anomaly_LodPopping.h"
-#endif
 #include "Anomalies/Anomaly_CameraClipping.h"
 #include "Anomalies/Anomaly_MissingTexture.h"
 #include "Anomalies/Anomaly_CorruptedTexture.h"
@@ -280,9 +278,7 @@ void UAnomalyInjectorSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 #endif
 	Register(MakeUnique<FAnomaly_LightingMismatch>());
 	Register(MakeUnique<FAnomaly_LodCorruption>());
-#if ANOMALY_ENGINE_51
 	Register(MakeUnique<FAnomaly_LodPopping>());
-#endif
 	Register(MakeUnique<FAnomaly_CameraClipping>());
 	Register(MakeUnique<FAnomaly_MissingTexture>());
 	Register(MakeUnique<FAnomaly_CorruptedTexture>());
@@ -1226,6 +1222,12 @@ bool UAnomalyInjectorSubsystem::GetCameraClippingFrameEvaluation(FAnomalyNearCli
 	}
 	return static_cast<const FAnomaly_CameraClipping*>(Found->Get())->GetFrameEvaluation(OutSlab, bOutSphereProxy);
 
+}
+
+bool UAnomalyInjectorSubsystem::IsAnomalyActive(const FName& Id) const
+{
+	const TUniquePtr<IAnomaly>* Found = Anomalies.Find(Id);
+	return Found && Found->IsValid() && (*Found)->IsActive();
 }
 
 bool UAnomalyInjectorSubsystem::IsAnomalyCurrentlyAnomalous(const FName& Id) const

@@ -1,4 +1,5 @@
 #include "AnomalyDefaults.h"
+#include "AnomalyTerrainRule.h"
 
 #include "AnomalyInjectorLog.h"
 #include "AnomalyViewport.h"
@@ -1783,3 +1784,338 @@ static FAutoConsoleCommand GLodHalfPeriodCmd(
 	     "default is 8. Pass 'default' to clear the override. "
 	     "Usage: IAI.Anomaly.LodHalfPeriod <frames|default>"),
 	FConsoleCommandWithArgsDelegate::CreateStatic(&HandleLodHalfPeriod));
+
+namespace
+{
+	TArray<FString>& TerrainOverride425()
+	{
+		static TArray<FString> Patterns;
+		return Patterns;
+	}
+
+	bool& TerrainOverrideSet425()
+	{
+		static bool bSet = false;
+		return bSet;
+	}
+
+	TArray<FString> ReadTerrainPatternsIni425()
+	{
+		TArray<FString> Raw;
+		TArray<FString> Patterns;
+		if (GConfig)
+		{
+			GConfig->GetArray(AnomalyDefaults::SectionName(), AnomalyDefaults::TerrainPatternsKey(), Raw, GGameIni);
+		}
+		for (const FString& Entry : Raw)
+		{
+			const FString Trimmed = Entry.TrimStartAndEnd();
+			if (!Trimmed.IsEmpty())
+			{
+				Patterns.Add(Trimmed);
+			}
+		}
+		return Patterns;
+	}
+
+	float GBlinkTerrainCeiling425 = AnomalyTerrainRule::TerrainCeilingCompiledPct;
+	bool GBlinkTerrainCeilingSet425 = false;
+
+	float ResolveBlinkTerrainCeilingIni425(const TCHAR*& OutSource)
+	{
+		static bool bResolved = false;
+		static float Value = AnomalyTerrainRule::TerrainCeilingCompiledPct;
+		static const TCHAR* Source = TEXT("compiled");
+		if (!bResolved)
+		{
+			bResolved = true;
+			float FromIni = 0.0f;
+			if (GConfig && GConfig->GetFloat(AnomalyDefaults::SectionName(), AnomalyDefaults::BlinkTerrainCeilingKey(), FromIni, GGameIni))
+			{
+				if (AnomalyTerrainRule::IsTerrainCeilingInRange(FromIni))
+				{
+					Value = FromIni;
+					Source = TEXT("ini");
+				}
+			}
+		}
+		OutSource = Source;
+		return Value;
+	}
+
+	bool GDefaultCaptureOutputDirSet425 = false;
+	FString GDefaultCaptureOutputDir425;
+
+	FString CleanOutputDir425(const FString& In)
+	{
+		FString Out = In;
+		Out.TrimStartAndEndInline();
+		Out.TrimQuotesInline();
+		Out.TrimStartAndEndInline();
+		return Out;
+	}
+
+	FString ResolveDefaultCaptureOutputDir425(const TCHAR*& OutSource)
+	{
+		if (GDefaultCaptureOutputDirSet425)
+		{
+			OutSource = TEXT("console");
+			return GDefaultCaptureOutputDir425;
+		}
+		FString FromIni;
+		if (GConfig && GConfig->GetString(TEXT("AnomalyInjector"), TEXT("DefaultCaptureOutputDir"), FromIni, GGameIni))
+		{
+			const FString Cleaned = CleanOutputDir425(FromIni);
+			if (!Cleaned.IsEmpty())
+			{
+				OutSource = TEXT("ini");
+				return Cleaned;
+			}
+		}
+		OutSource = TEXT("compiled");
+		return FString();
+	}
+
+	struct FLodSettingSpec425
+	{
+		const TCHAR* Key;
+		const TCHAR* Console;
+		int32 Compiled;
+		int32 Min;
+		int32 Max;
+	};
+
+	const FLodSettingSpec425& LodSpec425(AnomalyDefaults::ELodTriggerSetting Setting)
+	{
+		static const FLodSettingSpec425 Specs[(int32)AnomalyDefaults::ELodTriggerSetting::Num] = {
+			{ TEXT("LodPoppingNaturalMode"), TEXT("IAI.Anomaly.LodNaturalMode"), 1, 0, 1 },
+			{ TEXT("LodPoppingHoldFrames"), TEXT("IAI.Anomaly.LodHoldFrames"), 18, 1, 180 },
+			{ TEXT("LodPoppingMinDistCm"), TEXT("IAI.Anomaly.LodMinDistCm"), 300, 50, 5000 },
+			{ TEXT("LodPoppingMaxDistCm"), TEXT("IAI.Anomaly.LodMaxDistCm"), 2400, 300, 10000 },
+			{ TEXT("LodPoppingPreLockMinDistCm"), TEXT("IAI.Anomaly.LodPreLockDistCm"), 2200, 300, 15000 },
+			{ TEXT("LodPoppingPreLockMaxDistCm"), TEXT("IAI.Anomaly.LodPreLockMaxDistCm"), 10000, 1000, 50000 },
+			{ TEXT("LodPoppingCooldownFrames"), TEXT("IAI.Anomaly.LodCooldownFrames"), 150, 1, 10000 },
+			{ TEXT("LodPoppingMinRadiusCm"), TEXT("IAI.Anomaly.LodMinRadiusCm"), 150, 10, 2000 },
+			{ TEXT("LodPoppingTriangleRatio"), TEXT("IAI.Anomaly.LodTriangleRatio"), 4, 2, 20 },
+			{ TEXT("LodPoppingMaxBoxPct"), TEXT("IAI.Anomaly.LodMaxBoxPct"), 60, 5, 100 },
+			{ TEXT("LodPoppingLabelMinPx"), TEXT("IAI.Anomaly.LodLabelMinPx"), 500, 0, 100000 },
+			{ TEXT("LodPoppingAllowVisibleDrop"), TEXT("IAI.Anomaly.LodAllowVisibleDrop"), 0, 0, 1 }
+		};
+		return Specs[FMath::Clamp((int32)Setting, 0, (int32)AnomalyDefaults::ELodTriggerSetting::Num - 1)];
+	}
+
+	int32 GLodOverrideValues425[(int32)AnomalyDefaults::ELodTriggerSetting::Num] = {};
+	bool GLodOverrideFlags425[(int32)AnomalyDefaults::ELodTriggerSetting::Num] = {};
+}
+
+namespace AnomalyDefaults
+{
+	const TCHAR* TerrainPatternsKey() { return TEXT("TerrainNamePatterns"); }
+
+	const TArray<FString>& GetTerrainPatterns()
+	{
+		if (TerrainOverrideSet425())
+		{
+			return TerrainOverride425();
+		}
+		static bool bResolved = false;
+		static TArray<FString> CachedIni;
+		if (!bResolved)
+		{
+			bResolved = true;
+			CachedIni = ReadTerrainPatternsIni425();
+		}
+		return CachedIni;
+	}
+
+	FString TerrainPatternsSource()
+	{
+		if (TerrainOverrideSet425()) { return TEXT("console"); }
+		return GetTerrainPatterns().Num() > 0 ? TEXT("ini") : TEXT("compiled");
+	}
+
+	FString DescribeTerrainPatterns()
+	{
+		const TArray<FString>& P = GetTerrainPatterns();
+		return P.Num() == 0 ? FString(TEXT("(none)")) : FString::Join(P, TEXT(", "));
+	}
+
+	void SetTerrainPatternsOverride(const TArray<FString>& Patterns)
+	{
+		TerrainOverride425().Reset();
+		for (const FString& Entry : Patterns)
+		{
+			const FString Trimmed = Entry.TrimStartAndEnd();
+			if (!Trimmed.IsEmpty()) { TerrainOverride425().Add(Trimmed); }
+		}
+		TerrainOverrideSet425() = true;
+	}
+
+	void ClearTerrainPatternsOverride()
+	{
+		TerrainOverride425().Reset();
+		TerrainOverrideSet425() = false;
+	}
+
+	const TCHAR* BlinkTerrainCeilingKey() { return TEXT("BlinkTerrainCeilingPct"); }
+
+	float GetBlinkTerrainCeilingPct()
+	{
+		if (GBlinkTerrainCeilingSet425) { return GBlinkTerrainCeiling425; }
+		const TCHAR* Source = nullptr;
+		return ResolveBlinkTerrainCeilingIni425(Source);
+	}
+
+	FString DescribeBlinkTerrainCeiling()
+	{
+		const TCHAR* Source = TEXT("console");
+		const float V = GBlinkTerrainCeilingSet425 ? GBlinkTerrainCeiling425 : ResolveBlinkTerrainCeilingIni425(Source);
+		return FString::Printf(TEXT("%.2f%%(%s)"), V, Source);
+	}
+
+	bool SetBlinkTerrainCeilingOverride(float Pct)
+	{
+		if (!AnomalyTerrainRule::IsTerrainCeilingInRange(Pct)) { return false; }
+		GBlinkTerrainCeiling425 = Pct;
+		GBlinkTerrainCeilingSet425 = true;
+		return true;
+	}
+
+	void ClearBlinkTerrainCeilingOverride() { GBlinkTerrainCeilingSet425 = false; }
+
+	const TCHAR* DefaultCaptureOutputDirKey() { return TEXT("DefaultCaptureOutputDir"); }
+
+	FString GetDefaultCaptureOutputDir()
+	{
+		const TCHAR* Source = TEXT("compiled");
+		return ResolveDefaultCaptureOutputDir425(Source);
+	}
+
+	FString DescribeDefaultCaptureOutputDir()
+	{
+		const TCHAR* Source = TEXT("compiled");
+		const FString Dir = ResolveDefaultCaptureOutputDir425(Source);
+		return Dir.IsEmpty()
+			? FString::Printf(TEXT("<ProjectSaved>/AnomalyCaptures(%s)"), Source)
+			: FString::Printf(TEXT("%s(%s)"), *Dir, Source);
+	}
+
+	void SetDefaultCaptureOutputDirOverride(const FString& Dir)
+	{
+		GDefaultCaptureOutputDir425 = CleanOutputDir425(Dir);
+		GDefaultCaptureOutputDirSet425 = !GDefaultCaptureOutputDir425.IsEmpty();
+	}
+
+	void ClearDefaultCaptureOutputDirOverride()
+	{
+		GDefaultCaptureOutputDir425.Reset();
+		GDefaultCaptureOutputDirSet425 = false;
+	}
+
+	int32 GetLodTriggerSetting(ELodTriggerSetting Setting)
+	{
+		const int32 Idx = FMath::Clamp((int32)Setting, 0, (int32)ELodTriggerSetting::Num - 1);
+		const FLodSettingSpec425& S = LodSpec425(Setting);
+		if (GLodOverrideFlags425[Idx]) { return GLodOverrideValues425[Idx]; }
+		int32 FromIni = 0;
+		if (GConfig && GConfig->GetInt(SectionName(), S.Key, FromIni, GGameIni) && FromIni >= S.Min && FromIni <= S.Max)
+		{
+			return FromIni;
+		}
+		return S.Compiled;
+	}
+
+	bool SetLodTriggerSettingOverride(ELodTriggerSetting Setting, int32 Value)
+	{
+		const int32 Idx = FMath::Clamp((int32)Setting, 0, (int32)ELodTriggerSetting::Num - 1);
+		const FLodSettingSpec425& S = LodSpec425(Setting);
+		if (Value < S.Min || Value > S.Max) { return false; }
+		GLodOverrideValues425[Idx] = Value;
+		GLodOverrideFlags425[Idx] = true;
+		return true;
+	}
+
+	void ClearLodTriggerSettingOverride(ELodTriggerSetting Setting)
+	{
+		const int32 Idx = FMath::Clamp((int32)Setting, 0, (int32)ELodTriggerSetting::Num - 1);
+		GLodOverrideFlags425[Idx] = false;
+	}
+
+	FString DescribeLodTriggerSetting(ELodTriggerSetting Setting)
+	{
+		const int32 Idx = FMath::Clamp((int32)Setting, 0, (int32)ELodTriggerSetting::Num - 1);
+		return FString::Printf(TEXT("%d(%s)"), GetLodTriggerSetting(Setting), GLodOverrideFlags425[Idx] ? TEXT("console") : TEXT("default"));
+	}
+}
+
+namespace
+{
+	void HandleLodSettingCmd425(const TArray<FString>& Args, AnomalyDefaults::ELodTriggerSetting Setting)
+	{
+		const FLodSettingSpec425& S = LodSpec425(Setting);
+		if (Args.Num() < 1)
+		{
+			UE_LOG(LogAnomaly, Log, TEXT("%s = %s (range [%d..%d])"), S.Console, *AnomalyDefaults::DescribeLodTriggerSetting(Setting), S.Min, S.Max);
+			return;
+		}
+		if (Args[0].Equals(TEXT("default"), ESearchCase::IgnoreCase))
+		{
+			AnomalyDefaults::ClearLodTriggerSettingOverride(Setting);
+		}
+		else if (Args[0].IsNumeric())
+		{
+			AnomalyDefaults::SetLodTriggerSettingOverride(Setting, FCString::Atoi(*Args[0]));
+		}
+		UE_LOG(LogAnomaly, Log, TEXT("%s: EFFECTIVE READ-BACK = %s."), S.Console, *AnomalyDefaults::DescribeLodTriggerSetting(Setting));
+	}
+}
+
+static FAutoConsoleCommand GTerrainPatternsCmd425(
+	TEXT("IAI.SetTerrainPatterns"),
+	TEXT("Set terrain name patterns for terrain_disappear_reappear blink subtype. Usage: IAI.SetTerrainPatterns <pattern...> | none | clear"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		if (Args.Num() < 1) { UE_LOG(LogAnomaly, Log, TEXT("IAI.SetTerrainPatterns = %s"), *AnomalyDefaults::DescribeTerrainPatterns()); return; }
+		const auto Cmd = AnomalyTerrainRule::ClassifyPatternCommand(Args.Num(), TCHAR_TO_ANSI(*Args[0]));
+		if (Cmd == AnomalyTerrainRule::EPatternCommand::BackToIni) { AnomalyDefaults::ClearTerrainPatternsOverride(); }
+		else if (Cmd == AnomalyTerrainRule::EPatternCommand::None) { AnomalyDefaults::SetTerrainPatternsOverride(TArray<FString>()); }
+		else { AnomalyDefaults::SetTerrainPatternsOverride(Args); }
+		UE_LOG(LogAnomaly, Log, TEXT("IAI.SetTerrainPatterns: EFFECTIVE READ-BACK = %s."), *AnomalyDefaults::DescribeTerrainPatterns());
+	}));
+
+static FAutoConsoleCommand GBlinkTerrainCeilingCmd425(
+	TEXT("IAI.Blink.TerrainCeilingPct"),
+	TEXT("Set census coverage ceiling for terrain blinks [0..100]. Usage: IAI.Blink.TerrainCeilingPct <pct|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		if (Args.Num() < 1) { UE_LOG(LogAnomaly, Log, TEXT("IAI.Blink.TerrainCeilingPct = %s"), *AnomalyDefaults::DescribeBlinkTerrainCeiling()); return; }
+		if (Args[0].Equals(TEXT("default"), ESearchCase::IgnoreCase)) { AnomalyDefaults::ClearBlinkTerrainCeilingOverride(); }
+		else if (Args[0].IsNumeric()) { AnomalyDefaults::SetBlinkTerrainCeilingOverride(FCString::Atof(*Args[0])); }
+		UE_LOG(LogAnomaly, Log, TEXT("IAI.Blink.TerrainCeilingPct: EFFECTIVE READ-BACK = %s."), *AnomalyDefaults::DescribeBlinkTerrainCeiling());
+	}));
+
+static FAutoConsoleCommand GDefaultOutputDirCmd425(
+	TEXT("IAI.Capture.DefaultOutputDir"),
+	TEXT("Set default base capture output directory. Usage: IAI.Capture.DefaultOutputDir <dir|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		if (Args.Num() < 1) { UE_LOG(LogAnomaly, Log, TEXT("IAI.Capture.DefaultOutputDir = %s"), *AnomalyDefaults::DescribeDefaultCaptureOutputDir()); return; }
+		if (Args[0].Equals(TEXT("default"), ESearchCase::IgnoreCase)) { AnomalyDefaults::ClearDefaultCaptureOutputDirOverride(); }
+		else { AnomalyDefaults::SetDefaultCaptureOutputDirOverride(FString::Join(Args, TEXT(" "))); }
+		UE_LOG(LogAnomaly, Log, TEXT("IAI.Capture.DefaultOutputDir: EFFECTIVE READ-BACK = %s."), *AnomalyDefaults::DescribeDefaultCaptureOutputDir());
+	}));
+
+static FAutoConsoleCommand GLodNaturalModeCmd425(TEXT("IAI.Anomaly.LodNaturalMode"), TEXT("Natural pre-locked LOD popping <0|1|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& A) { HandleLodSettingCmd425(A, AnomalyDefaults::ELodTriggerSetting::LodNaturalMode); }));
+static FAutoConsoleCommand GLodHoldFramesCmd425(TEXT("IAI.Anomaly.LodHoldFrames"), TEXT("Natural LOD held visible frames before pop <1..180|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& A) { HandleLodSettingCmd425(A, AnomalyDefaults::ELodTriggerSetting::LodHoldFrames); }));
+static FAutoConsoleCommand GLodMinDistCmd425(TEXT("IAI.Anomaly.LodMinDistCm"), TEXT("Natural LOD min pop distance cm <50..5000|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& A) { HandleLodSettingCmd425(A, AnomalyDefaults::ELodTriggerSetting::LodMinDistCm); }));
+static FAutoConsoleCommand GLodMaxDistCmd425(TEXT("IAI.Anomaly.LodMaxDistCm"), TEXT("Natural LOD max pop distance cm <300..10000|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& A) { HandleLodSettingCmd425(A, AnomalyDefaults::ELodTriggerSetting::LodMaxDistCm); }));
+static FAutoConsoleCommand GLodPreLockDistCmd425(TEXT("IAI.Anomaly.LodPreLockDistCm"), TEXT("Natural LOD far pre-lock distance cm <300..15000|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& A) { HandleLodSettingCmd425(A, AnomalyDefaults::ELodTriggerSetting::LodPreLockDistCm); }));
+static FAutoConsoleCommand GLodLabelMinPxCmd425(TEXT("IAI.Anomaly.LodLabelMinPx"), TEXT("Natural LOD minimum visible pixels <0..100000|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& A) { HandleLodSettingCmd425(A, AnomalyDefaults::ELodTriggerSetting::LodLabelMinPx); }));
+static FAutoConsoleCommand GLodAllowVisibleDropCmd425(TEXT("IAI.Anomaly.LodAllowVisibleDrop"), TEXT("Allow visible drop fallback <0|1|default>"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& A) { HandleLodSettingCmd425(A, AnomalyDefaults::ELodTriggerSetting::LodAllowVisibleDrop); }));

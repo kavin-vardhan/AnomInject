@@ -42,7 +42,7 @@ int Run(bool Bounded)
 int main()
 {
     const int Bounded=Run(true),Unbounded=Run(false);
-    const bool Good=Bounded==4 && Unbounded>4;
+    const bool Good=Bounded==AnomalyWriteQueue425::MaxPending && Unbounded>AnomalyWriteQueue425::MaxPending;
     std::cout << "{\"result\":\"" << (Good ? "PASS" : "FAIL") << "\",\"bounded_peak\":" << Bounded
         << ",\"unbounded_negative_peak\":" << Unbounded << ",\"ordered_completed_each\":32}" << std::endl;
     return Good ? 0 : 1;

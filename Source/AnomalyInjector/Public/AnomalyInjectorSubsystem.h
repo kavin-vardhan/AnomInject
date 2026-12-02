@@ -112,6 +112,7 @@ public:
 
 	int32 GetActiveAnomalyCount() const;
 
+	bool IsAnomalyActive(const FName& Id) const;
 	bool IsAnomalyCurrentlyAnomalous(const FName& Id) const;
 	bool IsAnomalyVisualConditionHeld(const FName& Id) const;
 	uint8 GetAnomalyVisualConditionState(const FName& Id) const;

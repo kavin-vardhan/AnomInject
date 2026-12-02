@@ -9,7 +9,7 @@
 class FAnomalyCaptureSession425
 {
 public:
-    bool Start(UWorld* World, const FString& Directory, int32 Count);
+    bool Start(UWorld* World, const FString& Directory, int32 Count, bool bInPng = true);
     void Tick(UWorld* World,ELevelTick TickType,FName Hook);
     void Stop();
     void RequestStop();
@@ -39,6 +39,7 @@ private:
     double Started = 0;
     double LastProgress = 0;
     bool FreePlay = false;
+    bool UsePng = true;
 };
 #else
 class FAnomalyCaptureSession425 {};

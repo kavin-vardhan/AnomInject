@@ -17,6 +17,7 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void Revert() override;
 	virtual bool IsActive() const override { return bActive; }
+	virtual FString GetLastRefusalReason() const override { return LastRefusal; }
 
 private:
 	TArray<TWeakObjectPtr<AActor>> Targets;
@@ -24,6 +25,7 @@ private:
 	int32 FramesSinceToggle = 0;
 	bool  bHiddenPhase = false;
 	bool  bActive = false;
+	FString LastRefusal;
 
 	static constexpr int32 DefaultHalfPeriodFrames = 3;
 	static constexpr int32 MinHalfPeriodFrames = 1;

@@ -30,9 +30,10 @@
 #include "Settings/LevelEditorPlaySettings.h"
 #endif
 
-bool FAnomalyCaptureSession425::Start(UWorld* World, const FString& Directory, int32 InCount)
+bool FAnomalyCaptureSession425::Start(UWorld* World, const FString& Directory, int32 InCount, bool bInPng)
 {
     FreePlay=AnomalyCaptureC2::FreePlay();
+    UsePng=bInPng;
     if (Running || !World || !World->IsGameWorld() || (FreePlay ? InCount<0 : InCount<1 || InCount>8192) || FPaths::IsRelative(Directory) || IFileManager::Get().DirectoryExists(*Directory)) { return false; }
     if (!IFileManager::Get().MakeDirectory(*Directory, true)) { return false; }
     if (FreePlay && (!IFileManager::Get().MakeDirectory(*(Directory/TEXT("Actual_Frames")),true) || !IFileManager::Get().MakeDirectory(*(Directory/TEXT("target_mask")),true))) { return false; }
@@ -69,7 +70,8 @@ void FAnomalyCaptureSession425::Tick(UWorld* World,ELevelTick TickType,FName Hoo
             ++Failures; continue;
         }
         LastProgress=FPlatformTime::Seconds();
-        const FString Name = FreePlay ? FString::Printf(TEXT("Actual_Frames/frame_%05llu.png"),Frame.RequestId-1) : FString::Printf(TEXT("frame-%06llu.png"), Frame.RequestId - 1);
+        const TCHAR* Ext = UsePng ? TEXT("png") : TEXT("jpg");
+        const FString Name = FreePlay ? FString::Printf(TEXT("Actual_Frames/frame_%05llu.%s"),Frame.RequestId-1,Ext) : FString::Printf(TEXT("frame-%06llu.%s"), Frame.RequestId - 1, Ext);
         const FString Path = Output / Name;
         const FString MaskOutput = AnomalyCaptureC2::Masks() ? Output : FString();
         if (Labels) { FAnomalyMasks425::Observe(Frame); if (!Labels->Observe(Frame)) { ++Failures; continue; } }
@@ -86,7 +88,7 @@ void FAnomalyCaptureSession425::Tick(UWorld* World,ELevelTick TickType,FName Hoo
         Rows.Add(FString::Printf(TEXT("{\"index\":%llu,\"request\":%llu,\"file\":\"%s\",\"width\":%d,\"height\":%d,\"format\":%d,\"aa\":%d}"),
             Frame.RequestId - 1, Frame.RequestId, *Name, Frame.Width, Frame.Height, int32(Frame.Format), Frame.TemporalAaMethod));
         WriterDrains += AnomalyWriteQueue425::MakeRoom(Writes,[this](bool Good) { if (Good) { ++Completed; } else { ++Failures; } });
-        Writes.Add(Async(EAsyncExecution::ThreadPool, [Frame = MoveTemp(Frame), Path, MaskOutput, Flat=FreePlay, Evidence=AnomalyCaptureC2::Evidence()]()
+        Writes.Add(Async(EAsyncExecution::ThreadPool, [Frame = MoveTemp(Frame), Path, MaskOutput, Flat=FreePlay, Evidence=AnomalyCaptureC2::Evidence(), bPng=UsePng]()
         {
             if (!MaskOutput.IsEmpty() && !FAnomalyMasks425::Save(Frame,MaskOutput,Flat,Evidence)) { return false; }
             TArray<FColor> Pixels; Pixels.SetNumUninitialized(Frame.Width * Frame.Height);
@@ -97,8 +99,10 @@ void FAnomalyCaptureSession425::Tick(UWorld* World,ELevelTick TickType,FName Hoo
                 if (!Pixel.Valid) { return false; }
                 Pixels[I] = FColor(Pixel.R, Pixel.G, Pixel.B, 255);
             }
-            TArray<uint8> Png;
-            return AnomalyPreview::EncodePixels(AnomalyPreview::EImageFormat::PNG, Pixels, Frame.Width, Frame.Height, Png, 0) && FFileHelper::SaveArrayToFile(Png, *Path);
+            TArray<uint8> Encoded;
+            const AnomalyPreview::EImageFormat Fmt = bPng ? AnomalyPreview::EImageFormat::PNG : AnomalyPreview::EImageFormat::JPEG;
+            const int32 Quality = bPng ? 0 : 95;
+            return AnomalyPreview::EncodePixels(Fmt, Pixels, Frame.Width, Frame.Height, Encoded, Quality) && FFileHelper::SaveArrayToFile(Encoded, *Path);
         }));
         PeakPendingWrites = FMath::Max(PeakPendingWrites,Writes.Num());
     }

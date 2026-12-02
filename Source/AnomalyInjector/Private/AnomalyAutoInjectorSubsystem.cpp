@@ -20,6 +20,11 @@
 #include "AnomalyTargetPolicy.h"
 #include "AnomalyDefaults.h"
 #include "AnomalyLod.h"
+#include "AnomalyTerrain.h"
+#include "AnomalyTerrainRule.h"
+#if ANOMALY_ENGINE_425
+#include "AnomalyLodNatural425.h"
+#endif
 #include "Components/MeshComponent.h"
 #include "Components/LightComponent.h"
 #include "EngineUtils.h"
@@ -40,7 +45,6 @@ namespace
 {
 	const FName GAutoPool[] =
 	{
-		FName(TEXT("missing_object")),
 		FName(TEXT("blinking")),
 		FName(TEXT("missing_texture")),
 		FName(TEXT("corrupted_texture")),
@@ -60,11 +64,7 @@ namespace
 		FName(TEXT("blinking")),
 		FName(TEXT("missing_texture")),
 		FName(TEXT("corrupted_texture")),
-#if ANOMALY_ENGINE_425
-		FName(TEXT("lod_corruption")),
-#else
 		FName(TEXT("lod_popping")),
-#endif
 	};
 
 	UAnomalyInjectorSubsystem* ResolveInjector(UWorld* World)
@@ -164,6 +164,13 @@ void UAnomalyAutoInjectorSubsystem::Initialize(FSubsystemCollectionBase& Collect
 
 void UAnomalyAutoInjectorSubsystem::Deinitialize()
 {
+#if ANOMALY_ENGINE_425
+	if (bAutoOwnedNaturalLod)
+	{
+		AnomalyLodNatural425::EndSession();
+		bAutoOwnedNaturalLod = false;
+	}
+#endif
 	UnregisterHUD();
 	LiveFires.Reset();
 	Super::Deinitialize();
@@ -244,11 +251,27 @@ void UAnomalyAutoInjectorSubsystem::SetRunning(bool bInRunning)
 		DrawAttemptOrdinal = 0;
 		TargetedModeCounters.Reset();
 		FireTimer = Stream.FRandRange(IntervalMin, IntervalMax);
+#if ANOMALY_ENGINE_425
+		if (!AnomalyLodNatural425::IsSessionActive()
+			&& EnabledIds.Contains(FName(TEXT("lod_popping")))
+			&& AnomalyDefaults::GetLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::LodNaturalMode) != 0)
+		{
+			AnomalyLodNatural425::BeginSession(GetWorld(), false);
+			bAutoOwnedNaturalLod = AnomalyLodNatural425::IsSessionActive();
+		}
+#endif
 		UE_LOG(LogAnomaly, Log, TEXT("IAI.Auto.Run -> ON (seed %d, first fire in %.2fs)."), Seed, FireTimer);
 	}
 	else
 	{
 		const int32 Reverted = RevertAllLiveFires();
+#if ANOMALY_ENGINE_425
+		if (bAutoOwnedNaturalLod)
+		{
+			AnomalyLodNatural425::EndSession();
+			bAutoOwnedNaturalLod = false;
+		}
+#endif
 		UE_LOG(LogAnomaly, Log, TEXT("IAI.Auto.Run -> OFF (reverted %d live fire(s))."), Reverted);
 	}
 }
@@ -256,7 +279,23 @@ void UAnomalyAutoInjectorSubsystem::SetRunning(bool bInRunning)
 
 void UAnomalyAutoInjectorSubsystem::AdvanceTime(float DeltaSeconds)
 {
+#if ANOMALY_ENGINE_425
+	AnomalyLodNatural425::TickSession(GetWorld());
+#endif
 	ServiceReverts(DeltaSeconds);
+
+#if ANOMALY_ENGINE_425
+	if (EnabledIds.Num() == 1 && EnabledIds.Contains(FName(TEXT("lod_popping")))
+		&& AnomalyLodNatural425::IsSessionActive() && !IsIdLive(FName(TEXT("lod_popping")))
+		&& LiveFires.Num() < MaxConcurrent)
+	{
+		if (TryFireOnce())
+		{
+			FireTimer = Stream.FRandRange(IntervalMin, IntervalMax);
+		}
+		return;
+	}
+#endif
 
 	FireTimer -= DeltaSeconds;
 	if (FireTimer <= 0.0f)
@@ -371,7 +410,14 @@ bool UAnomalyAutoInjectorSubsystem::TryFireOnce()
 	}
 
 	TArray<TWeakObjectPtr<AActor>> Visible = AnomalyViewport::GetVisibleRenderableActors(World);
-	if (Visible.Num() == 0)
+	const bool bHasNaturalLod =
+#if ANOMALY_ENGINE_425
+		Eligible.Contains(FName(TEXT("lod_popping"))) && AnomalyLodNatural425::IsSessionActive()
+		&& AnomalyLodNatural425::HasReadyCandidate(World);
+#else
+		false;
+#endif
+	if (Visible.Num() == 0 && !bHasNaturalLod)
 	{
 		LogDraw(Dash, Dash, Dash, Dash, Dash, TEXT("no_visible"));
 		{
@@ -417,6 +463,21 @@ bool UAnomalyAutoInjectorSubsystem::TryFireOnce()
 	{
 		const FName DrawnId = Eligible.IsValidIndex(IdIndex) ? Eligible[IdIndex] : NAME_None;
 		const bool bTexCorruptId = AnomalyTexCorrupt::IsTexCorruptId(DrawnId);
+#if ANOMALY_ENGINE_425
+		if (DrawnId == FName(TEXT("lod_popping")) && AnomalyLodNatural425::IsSessionActive())
+		{
+			TArray<AActor*> NaturalActors;
+			AnomalyLodNatural425::CollectPromotableActors(World, NaturalActors);
+			for (AActor* Actor : NaturalActors)
+			{
+				if (Actor && !IsActorLive(Actor))
+				{
+					Candidates.Add(Actor);
+				}
+			}
+			return Candidates.Num();
+		}
+#endif
         if (DrawnId == FName(TEXT("lighting_mismatch")))
         {
             for (TActorIterator<AActor> It(World); It; ++It)
@@ -474,6 +535,16 @@ bool UAnomalyAutoInjectorSubsystem::TryFireOnce()
                 if (!Multiple) { RoundReasons.FindOrAdd(TEXT("single_lod")) += 1; continue; }
             }
 
+            if (DrawnId == FName(TEXT("blinking")))
+            {
+                const AnomalyTerrain::FTerrainVerdict Terrain = AnomalyTerrain::Classify(Actor);
+                if (Terrain.bRefuseBlink)
+                {
+                    RoundReasons.FindOrAdd(AnomalyTerrain::UnlabelableReason()) += 1;
+                    continue;
+                }
+            }
+
 			if (CensusQuery)
 			{
 				const FAnomalyCensusOpinion Opinion = CensusQuery(Actor);
@@ -486,10 +557,18 @@ bool UAnomalyAutoInjectorSubsystem::TryFireOnce()
 						*Actor->GetName(), LexToStringAnomalyCensusDecision(Opinion.Decision),
 						Opinion.Reason, Opinion.AgeTicks, Opinion.DrawnPct);
 
-					if (Opinion.Decision == EAnomalyCensusDecision::ExcludedZero
+					bool bReadmitTerrainBlink = false;
+					if (Opinion.Decision == EAnomalyCensusDecision::ExcludedAboveCeiling && DrawnId == FName(TEXT("blinking")))
+					{
+						const AnomalyTerrain::FTerrainVerdict Terrain = AnomalyTerrain::Classify(Actor);
+						const float Ceiling = AnomalyDefaults::GetBlinkTerrainCeilingPct();
+						bReadmitTerrainBlink = AnomalyTerrainRule::ReadmitAboveCeiling(true, true, Terrain.bTerrain, Opinion.DrawnPct, Ceiling);
+					}
+
+					if (!bReadmitTerrainBlink && (Opinion.Decision == EAnomalyCensusDecision::ExcludedZero
 						|| Opinion.Decision == EAnomalyCensusDecision::ExcludedBelowFloor
 						|| Opinion.Decision == EAnomalyCensusDecision::ExcludedAboveCeiling
-						|| Opinion.Decision == EAnomalyCensusDecision::ExcludedTranslucent)
+						|| Opinion.Decision == EAnomalyCensusDecision::ExcludedTranslucent))
 					{
 						++CensusExcluded;
 						continue;
@@ -761,6 +840,15 @@ void UAnomalyAutoInjectorSubsystem::ClearCensusProvider()
 			TEXT("Auto: census provider CLEARED - selection is back on the bounds path, byte-identical ")
 			TEXT("to a build without the census."));
 	}
+}
+
+FAnomalyCensusOpinion UAnomalyAutoInjectorSubsystem::QueryCensusOpinion(const AActor* Actor) const
+{
+	if (!Actor || !CensusQuery)
+	{
+		return FAnomalyCensusOpinion();
+	}
+	return CensusQuery(Actor);
 }
 
 bool UAnomalyAutoInjectorSubsystem::TryFireSpecific(FName Id, const FString& ActorName, const TArray<FString>& ExtraArgs)
@@ -1145,6 +1233,19 @@ int32 UAnomalyAutoInjectorSubsystem::ServiceReverts(float DeltaSeconds)
 	int32 Reverted = 0;
 	for (int32 i = LiveFires.Num() - 1; i >= 0; --i)
 	{
+#if ANOMALY_ENGINE_425
+		if (LiveFires[i].Id == FName(TEXT("lod_popping")) && AnomalyLodNatural425::IsSessionActive())
+		{
+			if (!Injector || !Injector->IsAnomalyActive(LiveFires[i].Id))
+			{
+				UE_LOG(LogAnomaly, Log, TEXT("Auto.Revert: '%s' on '%s' (natural pop finished)."),
+					*LiveFires[i].Id.ToString(), *LiveFires[i].TargetName);
+				LiveFires.RemoveAt(i);
+				++Reverted;
+			}
+			continue;
+		}
+#endif
 		LiveFires[i].SecondsRemaining -= DeltaSeconds;
 		if (LiveFires[i].SecondsRemaining <= 0.0f)
 		{

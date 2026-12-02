@@ -12,7 +12,13 @@
 #include "AnomalyAutoInjectorSubsystem.h"
 #include "AnomalySelectorSubsystem.h"
 #include "AnomalyViewport.h"
+#include "AnomalyDefaults.h"
+#include "AnomalyTerrain.h"
+#include "AnomalyLodNatural425.h"
 #include "AnomalyFrozenGeometry.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInterface.h"
+#include "MaterialShared.h"
 #include "Camera/CameraActor.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/StaticMeshComponent.h"
@@ -62,7 +68,7 @@ namespace
     FAutoConsoleVariableRef CaptureBenchCameraCommand425(TEXT("IAI.Capture.BenchCamera"),CaptureBenchCamera425,TEXT("Bench-only first-camera override; default off"));
     int32 CaptureSeed425 = 4242;
     int32 CaptureCount425 = 1440;
-    TArray<FString> CaptureRoutes425 = { TEXT("blinking"),TEXT("lod_corruption"),TEXT("missing_texture"),TEXT("corrupted_texture") };
+    TArray<FString> CaptureRoutes425 = { TEXT("blinking"),TEXT("lod_popping"),TEXT("missing_texture"),TEXT("corrupted_texture") };
     FAutoConsoleVariableRef CapturePaceCommand425(TEXT("IAI.Capture.Pace"),CapturePace425,TEXT("4.25 capture pacing"));
     FString Json425(const TSharedPtr<FJsonObject>& Object)
     {
@@ -120,6 +126,26 @@ bool FAnomalyCaptureLabels425::Start(UWorld* World,const FString& Directory,bool
     for (const FString& Id : CaptureRoutes425) { if (!Auto->SetAnomalyEnabled(FName(*Id),true)) { Failure = TEXT("Auto pool admission failed"); } }
     Auto->SetSeed(CaptureSeed425); Auto->SetIntervalRange(0.8f,0.8f); Auto->SetHoldRange(0.4f,0.4f); Auto->SetMaxConcurrent(1); Auto->SetPersist(false); Auto->SetEnabled(true);
     if (!SessionGlobals.Start(World,CaptureRoutes425,Directory,!CaptureFreePlay425)) { Failure=TEXT("Session global apply failed"); }
+    AnomalyTerrain::ResetRunStats();
+#if WITH_EDITOR
+    if (UAnomalyInjectorSubsystem* Inj = World->GetSubsystem<UAnomalyInjectorSubsystem>())
+    {
+        auto WarmMaterial = [World](UMaterialInterface* Mat)
+        {
+            if (!Mat) { return; }
+            if (FMaterialResource* Res = Mat->GetMaterialResource(World->FeatureLevel))
+            {
+                if (!Res->IsCompilationFinished()) { Res->FinishCompilation(); }
+            }
+        };
+        if (CaptureRoutes425.Contains(TEXT("missing_texture"))) { WarmMaterial(Inj->GetMissingTextureMaterial()); }
+        if (CaptureRoutes425.Contains(TEXT("corrupted_texture"))) { WarmMaterial(Inj->GetCorruptedTextureMaterial()); }
+    }
+#endif
+    if (CaptureRoutes425.Contains(TEXT("lod_popping")))
+    {
+        AnomalyLodNatural425::BeginSession(World, true);
+    }
     FApp::SetFixedDeltaTime(1.0/30.0); FApp::SetUseFixedTimeStep(true); CapturePace425 = 1;
     PrepareHandle = FWorldDelegates::OnWorldPreActorTick.AddRaw(this,&FAnomalyCaptureLabels425::Prepare);
     return !Failed();
@@ -217,6 +243,10 @@ bool FAnomalyCaptureLabels425::Snapshot(UWorld* World,uint64 Request)
             State->SetArrayField(TEXT("bbox_px"),{Num(X0),Num(Y0),Num(X1-X0),Num(Y1-Y0)});
             State->SetNumberField(TEXT("mask_value"),Tags.Num()==1 ? Tags[0] : 0);
         }
+        if (Fire.Id == FName(TEXT("lod_popping")))
+        {
+            State->SetBoolField(TEXT("bounds_centre_in_view"), AnomalyLodNatural425::IsActorBoundsCentreInView(World, Actor));
+        }
         bool Unconfirmed=false;
         if (Fire.Id==FName(TEXT("camera_clipping")) && Row->TryGetBoolField(TEXT("camera_clipping.unconfirmed"),Unconfirmed) && Unconfirmed)
         { auto& T=Transitions.FindOrAdd(Key+TEXT("|")+Fire.Target); T.Frames.Add(int32(Request-1)); ++T.Reasons.FindOrAdd(TEXT("camera_clipping_unconfirmed")); }
@@ -237,7 +267,17 @@ bool FAnomalyCaptureLabels425::Snapshot(UWorld* World,uint64 Request)
             Provenance->SetNumberField(TEXT("occlusion_samples_total"),Selection.OcclusionSamplesTotal);
             Provenance->SetNumberField(TEXT("poll_distance"),Selection.PollDistance);
             Event->SetObjectField(TEXT("selection_provenance"),Provenance);
-            E.AnomalyType=Fire.Id==FName(TEXT("blinking"))?TEXT("blink"):Fire.Id.ToString(); E.AnomalySubtype=Fire.Id==FName(TEXT("blinking"))?TEXT("disappear_reappear"):Fire.Id.ToString();
+            if (Fire.Id==FName(TEXT("blinking")))
+            {
+                const bool bTerrainBlink = Actor && AnomalyTerrain::Classify(Actor).bTerrain;
+                E.AnomalyType = TEXT("blink");
+                E.AnomalySubtype = bTerrainBlink ? AnomalyTerrain::TerrainBlinkSubtype() : AnomalyTerrain::DefaultBlinkSubtype();
+            }
+            else
+            {
+                E.AnomalyType = Fire.Id.ToString();
+                E.AnomalySubtype = Fire.Id.ToString();
+            }
             E.EngineName=TEXT("UnrealEngine"); E.EngineVersion=FEngineVersion::Current().ToString(); E.EngineProject=FApp::GetProjectName(); E.TicksMsec=int64(World->GetTimeSeconds()*1000.0);
             E.BboxSource=TEXT("projected");
             for (const auto& Weak:MaskOwner->Receivers(Fire))
@@ -303,7 +343,17 @@ bool FAnomalyCaptureLabels425::Observe(const FAnomalyCapturedFrame& Frame)
             }
         }
         const bool Whole=State->GetBoolField(TEXT("whole_frame"));
-        const bool Injected=State->GetBoolField(TEXT("injected")),Visible=Injected && (Whole || Pixels>0);
+        const bool Injected=State->GetBoolField(TEXT("injected"));
+        const FString StateId=State->GetStringField(TEXT("id"));
+        const bool bIsLodPop=(StateId==TEXT("lod_popping"));
+        const uint32 MinPx=bIsLodPop ? (uint32)FMath::Max(1,AnomalyDefaults::GetLodTriggerSetting(AnomalyDefaults::ELodTriggerSetting::LodLabelMinPx)) : 1u;
+        const bool Visible=Injected && (Whole || Pixels>=MinPx);
+        if (bIsLodPop && Injected)
+        {
+            bool bCentreInView=true;
+            State->TryGetBoolField(TEXT("bounds_centre_in_view"),bCentreInView);
+            AnomalyLodNatural425::NoteHeldFramePixels((uint64)State->GetNumberField(TEXT("start_frame")),(int32)Pixels,bCentreInView);
+        }
         State->SetBoolField(TEXT("labelled"),Visible); State->SetBoolField(TEXT("affected"),Visible); State->SetNumberField(TEXT("mask_pixels"),Pixels); State->SetNumberField(TEXT("drawn_pixels"),Drawn);
         if (Drawn) { AnnotationEvents[State->GetStringField(TEXT("event_id"))].BboxSource=TEXT("drawn"); }
         auto& E=AnnotationEvents[State->GetStringField(TEXT("event_id"))];
@@ -388,6 +438,7 @@ void FAnomalyCaptureLabels425::Stop(int32 Written,int32 Dropped,bool Complete,bo
             Auto->SetMaxConcurrent(SavedMax); Auto->SetPersist(SavedPersist); Auto->SetEnabled(SavedEnabled);
         }
     }
+    AnomalyLodNatural425::EndSession();
     if (!SessionGlobals.Stop()) { Failure=TEXT("Session global restoration failed"); }
     auto Summary=SessionGlobals.Summary();
     Summary->SetNumberField(TEXT("label_transition_camera_clipping_unconfirmed_entries"),AnomalyTransitionCounts425::CameraUnconfirmedEntries(Transitions));
@@ -513,7 +564,7 @@ bool AnomalyCaptureC2::StartFreePlay(UWorld* World,const FString& Root,int32 See
         !IFileManager::Get().MakeDirectory(*FPaths::GetPath(Root),true)) { Error=TEXT("Capture requires a fresh absolute run directory"); return false; }
     CaptureExit425=false;
     CaptureRoutes425=Routes;
-    const TArray<FString> Order={TEXT("blinking"),TEXT("lod_corruption"),TEXT("missing_texture"),TEXT("corrupted_texture")};
+    const TArray<FString> Order={TEXT("blinking"),TEXT("lod_popping"),TEXT("missing_texture"),TEXT("corrupted_texture")};
     CaptureRoutes425.Sort([&Order](const FString& A,const FString& B)
     {
         const int32 AI=Order.Find(A),BI=Order.Find(B);
@@ -542,7 +593,7 @@ bool AnomalyCaptureC2::StartC5(UWorld* World,const FString& Root,int32 Seed,cons
         !IFileManager::Get().MakeDirectory(*Root,true)) { Error=TEXT("C5 requires a fresh absolute run directory"); return false; }
     if (!AnomalyHostDepth425::Admit(World,Root)) { Error=TEXT("C5 host-depth/private-pass admission refused"); return false; }
     CaptureRoutes425=Routes;
-    const TArray<FString> RouteOrder={TEXT("blinking"),TEXT("lod_corruption"),TEXT("missing_texture"),TEXT("corrupted_texture")};
+    const TArray<FString> RouteOrder={TEXT("blinking"),TEXT("lod_popping"),TEXT("missing_texture"),TEXT("corrupted_texture")};
     CaptureRoutes425.Sort([&RouteOrder](const FString& A,const FString& B)
     {
         const int32 AI=RouteOrder.Find(A),BI=RouteOrder.Find(B);
@@ -593,7 +644,7 @@ static FAutoConsoleCommandWithWorldAndArgs CaptureGeometryCommand425(TEXT("IAI.C
         Capture->StartRun(Args[0],true,0,CaptureCount425);
     }));
 #endif
-static FAutoConsoleCommandWithWorldAndArgs CaptureLiveCommand425(TEXT("IAI.Capture.C4"),TEXT("Capture live seeded auto-injection: output frame_count seed [route,route]; default blinking,lod_corruption,missing_texture,corrupted_texture"),
+static FAutoConsoleCommandWithWorldAndArgs CaptureLiveCommand425(TEXT("IAI.Capture.C4"),TEXT("Capture live seeded auto-injection: output frame_count seed [route,route]; default blinking,lod_popping,missing_texture,corrupted_texture"),
     FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args,UWorld* World)
     {
         if (CaptureLive425 || (Args.Num()!=3 && Args.Num()!=4) || !World || !World->IsGameWorld() || !AnomalyBenchGate::IsCapture425Enabled()) { return; }
@@ -612,12 +663,12 @@ static FAutoConsoleCommandWithWorldAndArgs CaptureLiveCommand425(TEXT("IAI.Captu
             return false;
         }));
     }));
-static FAutoConsoleCommandWithWorldAndArgs CaptureStreetCommand425(TEXT("IAI.Capture.C5"),TEXT("Bench-only moving player-view capture: output seed [route,route]; default blinking,lod_corruption,missing_texture,corrupted_texture"),
+static FAutoConsoleCommandWithWorldAndArgs CaptureStreetCommand425(TEXT("IAI.Capture.C5"),TEXT("Bench-only moving player-view capture: output seed [route,route]; default blinking,lod_popping,missing_texture,corrupted_texture"),
     FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args,UWorld* World)
     {
         if ((Args.Num()!=2 && Args.Num()!=3) || !World) { return; }
         TArray<FString> Routes;
-        (Args.Num()==3 ? Args[2] : FString(TEXT("blinking,lod_corruption,missing_texture,corrupted_texture"))).ParseIntoArray(Routes,TEXT(","),false);
+        (Args.Num()==3 ? Args[2] : FString(TEXT("blinking,lod_popping,missing_texture,corrupted_texture"))).ParseIntoArray(Routes,TEXT(","),false);
         FString Error; auto* Capture=World->GetSubsystem<UAnomalyCaptureSubsystem>();
         if (!Capture || !Capture->StartC5Run(Args[0],FCString::Atoi(*Args[1]),Routes,true,Error))
         {

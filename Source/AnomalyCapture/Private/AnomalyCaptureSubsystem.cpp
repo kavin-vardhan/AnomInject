@@ -3599,7 +3599,7 @@ void UAnomalyCaptureSubsystem::SetFocusGate(bool bInGate)
 }
 
 #if ANOMALY_CAPTURE_FRAMES425
-bool UAnomalyCaptureSubsystem::StartFreePlayRun(const FString& RunDirectory,int32 InSeed,int32 InFrameCap,const TArray<FString>& Routes,FString& OutError)
+bool UAnomalyCaptureSubsystem::StartFreePlayRun(const FString& RunDirectory,int32 InSeed,int32 InFrameCap,const TArray<FString>& Routes,FString& OutError,bool bInPng)
 {
     OutError.Empty();
     if (bDeinitializing || bRunning || !Frames425 || Frames425->IsRunning()) { OutError=TEXT("Capture is active or shutting down"); return false; }
@@ -3608,7 +3608,7 @@ bool UAnomalyCaptureSubsystem::StartFreePlayRun(const FString& RunDirectory,int3
     Frames425=MakeUnique<FAnomalyCaptureSession425>();
     Seed=InSeed; FrameCap=InFrameCap; FramesWritten=0; SessionFrameIndex=0;
     LastRunDir=RunDirectory; RunDir=LastRunDir; SessionId=FPaths::GetCleanFilename(RunDirectory);
-    bRunning=Frames425->Start(GetWorld(),LastRunDir,InFrameCap);
+    bRunning=Frames425->Start(GetWorld(),LastRunDir,InFrameCap,bInPng);
     if (!bRunning) { OutError=TEXT("Free-play capture initialization refused"); AnomalyCaptureC2::Finished(GetWorld(),false); }
     return bRunning;
 }

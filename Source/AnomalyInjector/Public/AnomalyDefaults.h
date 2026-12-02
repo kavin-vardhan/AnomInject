@@ -128,4 +128,45 @@ namespace AnomalyDefaults
 	ANOMALYINJECTOR_API FString DescribeCameraClippingTriggerRadius();
 	ANOMALYINJECTOR_API bool SetCameraClippingTriggerRadiusOverride(float Cm);
 	ANOMALYINJECTOR_API void ClearCameraClippingTriggerRadiusOverride();
+
+	ANOMALYINJECTOR_API const TCHAR* TerrainPatternsKey();
+	ANOMALYINJECTOR_API const TArray<FString>& GetTerrainPatterns();
+	ANOMALYINJECTOR_API FString DescribeTerrainPatterns();
+	ANOMALYINJECTOR_API FString TerrainPatternsSource();
+	ANOMALYINJECTOR_API void SetTerrainPatternsOverride(const TArray<FString>& Patterns);
+	ANOMALYINJECTOR_API void ClearTerrainPatternsOverride();
+
+	ANOMALYINJECTOR_API const TCHAR* BlinkTerrainCeilingKey();
+	ANOMALYINJECTOR_API float GetBlinkTerrainCeilingPct();
+	ANOMALYINJECTOR_API FString DescribeBlinkTerrainCeiling();
+	ANOMALYINJECTOR_API bool SetBlinkTerrainCeilingOverride(float Pct);
+	ANOMALYINJECTOR_API void ClearBlinkTerrainCeilingOverride();
+
+	ANOMALYINJECTOR_API const TCHAR* DefaultCaptureOutputDirKey();
+	ANOMALYINJECTOR_API FString GetDefaultCaptureOutputDir();
+	ANOMALYINJECTOR_API FString DescribeDefaultCaptureOutputDir();
+	ANOMALYINJECTOR_API void SetDefaultCaptureOutputDirOverride(const FString& Dir);
+	ANOMALYINJECTOR_API void ClearDefaultCaptureOutputDirOverride();
+
+	enum class ELodTriggerSetting : uint8
+	{
+		LodNaturalMode = 0,
+		LodHoldFrames,
+		LodMinDistCm,
+		LodMaxDistCm,
+		LodPreLockDistCm,
+		LodPreLockMaxDistCm,
+		LodCooldownFrames,
+		LodMinRadiusCm,
+		LodTriangleRatio,
+		LodMaxBoxPct,
+		LodLabelMinPx,
+		LodAllowVisibleDrop,
+		Num
+	};
+
+	ANOMALYINJECTOR_API int32 GetLodTriggerSetting(ELodTriggerSetting Setting);
+	ANOMALYINJECTOR_API bool SetLodTriggerSettingOverride(ELodTriggerSetting Setting, int32 Value);
+	ANOMALYINJECTOR_API void ClearLodTriggerSettingOverride(ELodTriggerSetting Setting);
+	ANOMALYINJECTOR_API FString DescribeLodTriggerSetting(ELodTriggerSetting Setting);
 }
