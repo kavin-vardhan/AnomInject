@@ -467,6 +467,7 @@ void FAnomalyCaptureLabels425::Stop(int32 Written,int32 Dropped,bool Complete,bo
     for (const auto& Event : SortedEvents) { EventRows.Add(MakeShared<FJsonValueObject>(Event)); }
     AnomalyAnnotation425::FSessionAnnotation Annotation; Annotation.SessionId=FPaths::GetCleanFilename(Output);
     Annotation.Video.FramesDir=CaptureFreePlay425 ? TEXT("Actual_Frames") : TEXT("."); Annotation.Video.ResolutionW=Size.X; Annotation.Video.ResolutionH=Size.Y;
+    Annotation.Video.VideoPath=CaptureFreePlay425 ? FString::Printf(TEXT("Video_Clip/%s.mp4"),*Annotation.SessionId) : FString();
     Annotation.Transitions=Transitions;
     Annotation.Video.TotalFrames=Written; Annotation.Video.Fps=30; Annotation.Video.TargetFps=30;
     for (const auto& Event:SortedEvents)
