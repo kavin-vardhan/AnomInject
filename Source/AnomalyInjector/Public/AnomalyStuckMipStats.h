@@ -54,6 +54,8 @@ namespace AnomalyStuckMip
 	};
 
 	ANOMALYINJECTOR_API void ResetRunStats();
+	ANOMALYINJECTOR_API void WarmWorldTextureCache(UWorld* World);
+	ANOMALYINJECTOR_API void ResetWorldTextureCache();
 
 	ANOMALYINJECTOR_API FRunStats GetRunStats();
 	ANOMALYINJECTOR_API AnomalyProxyBlur::ERoute GetRoute();

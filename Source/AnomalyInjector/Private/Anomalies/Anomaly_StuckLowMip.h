@@ -107,13 +107,16 @@ private:
 	bool ConsiderHoldUser(UActorComponent* Component, const TSet<const ULevel*>& Loaded, const TCHAR* Trigger);
 	void OnHoldLevelAdded(ULevel* Level, UWorld* World);
 	void OnHoldRenderStateDirty(UActorComponent& Component);
+	void OnHoldActorSpawned(AActor* Actor);
 
 	TSet<FObjectKey> HoldKnownComponents;
 	TArray<TWeakObjectPtr<UActorComponent>> HoldUnregisteredWatch;
 	TArray<TWeakObjectPtr<UActorComponent>> HoldDirtyRecheck;
+	TArray<TWeakObjectPtr<AActor>> HoldSpawnedActors;
 	FCriticalSection HoldDirtyCS;
 	FDelegateHandle HoldLevelAddedHandle;
 	FDelegateHandle HoldRenderDirtyHandle;
+	FDelegateHandle HoldActorSpawnedHandle;
 	bool bHoldMonitorOn = false;
 	bool bContaminationPending = false;
 	FString ContaminationReason;

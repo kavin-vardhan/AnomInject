@@ -57,6 +57,53 @@ namespace
 		int32 UnregisteredUsers = 0;
 	};
 
+	struct FCachedTexUsers
+	{
+		TArray<TWeakObjectPtr<const UActorComponent>> Components;
+		TArray<FString> Names;
+		int32 InactiveLevelUsers = 0;
+		int32 UnregisteredUsers = 0;
+	};
+
+	struct FWorldTexCache
+	{
+		TWeakObjectPtr<UWorld> World;
+		int32 LevelCount = -1;
+		int32 TotalActors = -1;
+		int32 ComponentsScanned = 0;
+		uint64 BuiltFrame = 0;
+		TMap<TWeakObjectPtr<UTexture2D>, FCachedTexUsers> ByTex;
+
+		void Reset()
+		{
+			World.Reset();
+			LevelCount = -1;
+			TotalActors = -1;
+			ComponentsScanned = 0;
+			BuiltFrame = 0;
+			ByTex.Reset();
+		}
+	};
+
+	FWorldTexCache& WorldTexCache()
+	{
+		static FWorldTexCache Cache;
+		return Cache;
+	}
+
+	int32 CountLoadedLevelActors(const TSet<const ULevel*>& Loaded)
+	{
+		int32 Total = 0;
+		for (const ULevel* Level : Loaded)
+		{
+			if (Level)
+			{
+				Total += Level->Actors.Num();
+			}
+		}
+		return Total;
+	}
+
 	void GatherLoadedLevels(UWorld* World, TSet<const ULevel*>& Out)
 	{
 		Out.Reset();
@@ -124,6 +171,85 @@ namespace
 		}
 	}
 
+	void RebuildWorldTexCache(UWorld* World, const TSet<const ULevel*>& Loaded, int32 TotalActors)
+	{
+		FWorldTexCache& Cache = WorldTexCache();
+		Cache.Reset();
+		Cache.World = World;
+		Cache.LevelCount = Loaded.Num();
+		Cache.TotalActors = TotalActors;
+		Cache.BuiltFrame = GFrameCounter;
+		if (!World)
+		{
+			return;
+		}
+		TArray<UTexture*> Used;
+		for (const ULevel* Level : Loaded)
+		{
+			for (AActor* Actor : Level->Actors)
+			{
+				if (!Actor)
+				{
+					continue;
+				}
+				TInlineComponentArray<UActorComponent*> Comps;
+				Actor->GetComponents(Comps);
+				for (UActorComponent* AC : Comps)
+				{
+					if (!AC)
+					{
+						continue;
+					}
+					const AnomalyStuckMipWindow::FComponentScope Scope = DescribeComponentScope(AC, Loaded);
+					if (!AnomalyStuckMipWindow::InPurityScope(Scope))
+					{
+						continue;
+					}
+					CollectAnyComponentTextures(AC, Used);
+					++Cache.ComponentsScanned;
+					for (UTexture* T : Used)
+					{
+						UTexture2D* T2 = Cast<UTexture2D>(T);
+						if (!T2)
+						{
+							continue;
+						}
+						FCachedTexUsers& Users = Cache.ByTex.FindOrAdd(T2);
+						if (Users.Components.Num() >= 4)
+						{
+							continue;
+						}
+						bool bSeen = false;
+						for (const TWeakObjectPtr<const UActorComponent>& W : Users.Components)
+						{
+							if (W.Get() == AC)
+							{
+								bSeen = true;
+								break;
+							}
+						}
+						if (!bSeen)
+						{
+							Users.Components.Add(AC);
+							if (!Scope.bLevelActive)
+							{
+								++Users.InactiveLevelUsers;
+							}
+							if (!Scope.bRegistered)
+							{
+								++Users.UnregisteredUsers;
+							}
+							Users.Names.Add(FString::Printf(TEXT("%s.%s(%s%s%s)"),
+								*GetNameSafe(Actor), *AC->GetName(), *AC->GetClass()->GetName(),
+								Scope.bLevelActive ? TEXT("") : TEXT(",inactive_level"),
+								Scope.bRegistered ? TEXT("") : TEXT(",unregistered")));
+						}
+					}
+				}
+			}
+		}
+	}
+
 	void BuildWorldTextureUsers(UWorld* World, const TSet<UTexture2D*>& Wanted,
 		TMap<UTexture2D*, FWorldTextureUsers>& Out, int32& OutComponentsScanned, int32& OutLevelsScanned)
 	{
@@ -136,6 +262,42 @@ namespace
 		TSet<const ULevel*> Loaded;
 		GatherLoadedLevels(World, Loaded);
 		OutLevelsScanned = Loaded.Num();
+		if (!AnomalyBenchGate::IsEnabled())
+		{
+			const int32 TotalActors = CountLoadedLevelActors(Loaded);
+			FWorldTexCache& Cache = WorldTexCache();
+			const bool bFresh = Cache.World.Get() == World
+				&& Cache.LevelCount == Loaded.Num()
+				&& Cache.TotalActors == TotalActors
+				&& GFrameCounter >= Cache.BuiltFrame
+				&& (GFrameCounter - Cache.BuiltFrame) < 600;
+			if (!bFresh)
+			{
+				RebuildWorldTexCache(World, Loaded, TotalActors);
+			}
+			OutComponentsScanned = bFresh ? 0 : Cache.ComponentsScanned;
+			for (UTexture2D* Tex : Wanted)
+			{
+				if (const FCachedTexUsers* Cached = Cache.ByTex.Find(Tex))
+				{
+					FWorldTextureUsers& Dst = Out.FindOrAdd(Tex);
+					Dst.InactiveLevelUsers = Cached->InactiveLevelUsers;
+					Dst.UnregisteredUsers = Cached->UnregisteredUsers;
+					for (int32 i = 0; i < Cached->Components.Num(); ++i)
+					{
+						if (const UActorComponent* C = Cached->Components[i].Get())
+						{
+							Dst.Components.Add(C);
+							if (Cached->Names.IsValidIndex(i))
+							{
+								Dst.Names.Add(Cached->Names[i]);
+							}
+						}
+					}
+				}
+			}
+			return;
+		}
 		TArray<UTexture*> Used;
 		for (const ULevel* Level : Loaded)
 		{
@@ -407,6 +569,27 @@ namespace AnomalyStuckMip
 	void ResetRunStats()
 	{
 		GStuckMipStats = FRunStats();
+	}
+
+	void WarmWorldTextureCache(UWorld* World)
+	{
+		if (!World || AnomalyBenchGate::IsEnabled())
+		{
+			return;
+		}
+		TSet<const ULevel*> Loaded;
+		GatherLoadedLevels(World, Loaded);
+		const int32 TotalActors = CountLoadedLevelActors(Loaded);
+		const double T0 = FPlatformTime::Seconds();
+		RebuildWorldTexCache(World, Loaded, TotalActors);
+		const double Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
+		UE_LOG(LogAnomaly, Log, TEXT("stuck_low_mip: pre-warmed world texture cache (%d levels, %d actors, %d components, %d textures) in %.2f ms."),
+			Loaded.Num(), TotalActors, WorldTexCache().ComponentsScanned, WorldTexCache().ByTex.Num(), Ms);
+	}
+
+	void ResetWorldTextureCache()
+	{
+		WorldTexCache().Reset();
 	}
 
 	FRunStats GetRunStats()
@@ -1143,6 +1326,7 @@ void FAnomaly_StuckLowMip::OnWorldTeardown()
 #endif
 	if (Proxy) { Proxy->OnWorldTeardown(); }
 	StopHoldMonitor();
+	WorldTexCache().Reset();
 	const int32 Unverified = Restoring.Num();
 	GStuckMipStats.UnverifiedAtTeardown = Unverified;
 	if (Unverified <= 0)
@@ -1317,7 +1501,7 @@ bool FAnomaly_StuckLowMip::RunStreamerFence(int32& OutRetireFrames)
 		&& ReadIntCVar(TEXT("r.Streaming.MaxNumTexturesToStreamPerFrame"), 0) > 0;
 	Fence.MinFramesIfUnfenced = AnomalyStuckMipWindow::UnfencedMinFrames(ReadIntCVar(TEXT("r.Streaming.FramesForFullUpdate"), 5));
 	double Ms = 0.0;
-	if (Fence.bStreamingEnabled)
+	if (Fence.bStreamingEnabled && AnomalyBenchGate::IsEnabled())
 	{
 		const double Start = FPlatformTime::Seconds();
 		IStreamingManager::Get().GetRenderAssetStreamingManager().UpdateResourceStreaming(0.0f, true);
@@ -1612,48 +1796,47 @@ void FAnomaly_StuckLowMip::StartHoldMonitor(UWorld* World)
 	}
 	HoldKnownComponents.Reset();
 	HoldUnregisteredWatch.Reset();
+	HoldSpawnedActors.Reset();
 	TSet<const ULevel*> Loaded;
 	GatherLoadedLevels(World, Loaded);
 	int32 Deferred = 0;
-	auto Seed = [this, &Loaded, &Deferred](UActorComponent* AC)
+	if (AnomalyBenchGate::IsEnabled())
 	{
-		if (IsComponentStillLoading(AC))
+		auto Seed = [this, &Loaded, &Deferred](UActorComponent* AC)
 		{
-			++Deferred;
-			return;
-		}
-		HoldKnownComponents.Add(FObjectKey(AC));
-		if (!AC->IsRegistered() && AnomalyStuckMipWindow::InPurityScope(DescribeComponentScope(AC, Loaded)))
+			if (IsComponentStillLoading(AC))
+			{
+				++Deferred;
+				return;
+			}
+			HoldKnownComponents.Add(FObjectKey(AC));
+			if (!AC->IsRegistered() && AnomalyStuckMipWindow::InPurityScope(DescribeComponentScope(AC, Loaded)))
+			{
+				HoldUnregisteredWatch.Add(AC);
+			}
+		};
+		for (TObjectIterator<UPrimitiveComponent> It; It; ++It)
 		{
-			HoldUnregisteredWatch.Add(AC);
+			Seed(*It);
 		}
-	};
-	for (TObjectIterator<UPrimitiveComponent> It; It; ++It)
-	{
-		Seed(*It);
+		for (TObjectIterator<UDecalComponent> It; It; ++It)
+		{
+			Seed(*It);
+		}
+		GStuckMipStats.HoldMonitorUnregisteredWatchedMax =
+			FMath::Max(GStuckMipStats.HoldMonitorUnregisteredWatchedMax, HoldUnregisteredWatch.Num());
 	}
-	for (TObjectIterator<UDecalComponent> It; It; ++It)
-	{
-		Seed(*It);
-	}
-	GStuckMipStats.HoldMonitorUnregisteredWatchedMax =
-		FMath::Max(GStuckMipStats.HoldMonitorUnregisteredWatchedMax, HoldUnregisteredWatch.Num());
 	{
 		FScopeLock Lock(&HoldDirtyCS);
 		HoldDirtyRecheck.Reset();
 	}
 	HoldLevelAddedHandle = FWorldDelegates::LevelAddedToWorld.AddRaw(this, &FAnomaly_StuckLowMip::OnHoldLevelAdded);
 	HoldRenderDirtyHandle = UActorComponent::MarkRenderStateDirtyEvent.AddRaw(this, &FAnomaly_StuckLowMip::OnHoldRenderStateDirty);
+	HoldActorSpawnedHandle = World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateRaw(this, &FAnomaly_StuckLowMip::OnHoldActorSpawned));
 	bHoldMonitorOn = true;
 	UE_LOG(LogAnomaly, Log,
-		TEXT("stuck_low_mip: HOLD MONITOR ON - %d existing component(s) recorded as already judged by the purity census ")
-		TEXT("(%d still loading, judged when they finish). For the whole hold, a component that appears (spawned, ")
-		TEXT("streamed in, newly created or registered: a per-tick diff against that set, because UE 5.1 has no global ")
-		TEXT("component-registered delegate), a level ADDED to the world (FWorldDelegates::LevelAddedToWorld), or a ")
-		TEXT("component whose render state is marked dirty (a material change) is checked; a new user of a held texture ")
-		TEXT("that is not the target REVERTS THE HOLD IMMEDIATELY and flags the event contaminated. %d in-scope component(s) ")
-		TEXT("were UNREGISTERED when judged; each is judged again the tick it registers, because registration creates its ")
-		TEXT("render state without a dirty broadcast and a material set while it was unregistered is otherwise never seen."),
+		TEXT("stuck_low_mip: HOLD MONITOR ON (%s) - %d existing component(s) recorded (%d deferred, %d unregistered watched)."),
+		AnomalyBenchGate::IsEnabled() ? TEXT("full-scan bench") : TEXT("event-driven"),
 		HoldKnownComponents.Num(), Deferred, HoldUnregisteredWatch.Num());
 }
 
@@ -1669,11 +1852,29 @@ void FAnomaly_StuckLowMip::StopHoldMonitor()
 		UActorComponent::MarkRenderStateDirtyEvent.Remove(HoldRenderDirtyHandle);
 		HoldRenderDirtyHandle.Reset();
 	}
+	if (HoldActorSpawnedHandle.IsValid())
+	{
+		if (UWorld* World = HeldWorld.Get())
+		{
+			World->RemoveOnActorSpawnedHandler(HoldActorSpawnedHandle);
+		}
+		HoldActorSpawnedHandle.Reset();
+	}
 	bHoldMonitorOn = false;
 	HoldKnownComponents.Reset();
 	HoldUnregisteredWatch.Reset();
+	HoldSpawnedActors.Reset();
 	FScopeLock Lock(&HoldDirtyCS);
 	HoldDirtyRecheck.Reset();
+}
+
+void FAnomaly_StuckLowMip::OnHoldActorSpawned(AActor* Actor)
+{
+	if (!bActive || !bHoldMonitorOn || !Actor)
+	{
+		return;
+	}
+	HoldSpawnedActors.Add(Actor);
 }
 
 void FAnomaly_StuckLowMip::OnHoldLevelAdded(ULevel* Level, UWorld* World)
@@ -1787,61 +1988,86 @@ void FAnomaly_StuckLowMip::ScanHoldForNewUsers(const TCHAR* Trigger)
 	++GStuckMipStats.HoldMonitorScans;
 	TSet<const ULevel*> Loaded;
 	GatherLoadedLevels(World, Loaded);
-	TArray<UActorComponent*> Fresh;
-	int32 Walked = 0;
-	auto Diff = [this, &Loaded, &Fresh, &Walked](UActorComponent* AC)
+	if (AnomalyBenchGate::IsEnabled())
 	{
-		++Walked;
-		if (!AC || IsComponentStillLoading(AC))
+		TArray<UActorComponent*> Fresh;
+		int32 Walked = 0;
+		auto Diff = [this, &Loaded, &Fresh, &Walked](UActorComponent* AC)
 		{
-			return;
-		}
-		const FObjectKey Key(AC);
-		if (!HoldKnownComponents.Contains(Key) && SettleHoldComponent(AC, Loaded))
-		{
-			HoldKnownComponents.Add(Key);
-			Fresh.Add(AC);
-			if (!AC->IsRegistered() && AnomalyStuckMipWindow::InPurityScope(DescribeComponentScope(AC, Loaded)))
+			++Walked;
+			if (!AC || IsComponentStillLoading(AC))
 			{
-				HoldUnregisteredWatch.Add(AC);
+				return;
+			}
+			const FObjectKey Key(AC);
+			if (!HoldKnownComponents.Contains(Key) && SettleHoldComponent(AC, Loaded))
+			{
+				HoldKnownComponents.Add(Key);
+				Fresh.Add(AC);
+				if (!AC->IsRegistered() && AnomalyStuckMipWindow::InPurityScope(DescribeComponentScope(AC, Loaded)))
+				{
+					HoldUnregisteredWatch.Add(AC);
+				}
+			}
+		};
+		for (TObjectIterator<UPrimitiveComponent> It; It; ++It)
+		{
+			Diff(*It);
+		}
+		for (TObjectIterator<UDecalComponent> It; It; ++It)
+		{
+			Diff(*It);
+		}
+		GStuckMipStats.HoldMonitorComponentsWalkedMax = FMath::Max(GStuckMipStats.HoldMonitorComponentsWalkedMax, Walked);
+		GStuckMipStats.HoldMonitorUnregisteredWatchedMax =
+			FMath::Max(GStuckMipStats.HoldMonitorUnregisteredWatchedMax, HoldUnregisteredWatch.Num());
+		for (UActorComponent* AC : Fresh)
+		{
+			if (ConsiderHoldUser(AC, Loaded, Trigger))
+			{
+				return;
 			}
 		}
-	};
-	for (TObjectIterator<UPrimitiveComponent> It; It; ++It)
-	{
-		Diff(*It);
-	}
-	for (TObjectIterator<UDecalComponent> It; It; ++It)
-	{
-		Diff(*It);
-	}
-	GStuckMipStats.HoldMonitorComponentsWalkedMax = FMath::Max(GStuckMipStats.HoldMonitorComponentsWalkedMax, Walked);
-	GStuckMipStats.HoldMonitorUnregisteredWatchedMax =
-		FMath::Max(GStuckMipStats.HoldMonitorUnregisteredWatchedMax, HoldUnregisteredWatch.Num());
-	for (UActorComponent* AC : Fresh)
-	{
-		if (ConsiderHoldUser(AC, Loaded, Trigger))
+		for (int32 i = HoldUnregisteredWatch.Num() - 1; i >= 0; --i)
 		{
-			return;
-		}
-	}
-	for (int32 i = HoldUnregisteredWatch.Num() - 1; i >= 0; --i)
-	{
-		UActorComponent* AC = HoldUnregisteredWatch[i].Get();
-		if (!AC)
-		{
+			UActorComponent* AC = HoldUnregisteredWatch[i].Get();
+			if (!AC)
+			{
+				HoldUnregisteredWatch.RemoveAtSwap(i);
+				continue;
+			}
+			if (!AnomalyStuckMipWindow::RejudgeOnRegistration(false, AC->IsRegistered()))
+			{
+				continue;
+			}
 			HoldUnregisteredWatch.RemoveAtSwap(i);
-			continue;
+			++GStuckMipStats.HoldMonitorRegistrationRejudges;
+			if (ConsiderHoldUser(AC, Loaded, TEXT("registered mid-hold (a material set while it was unregistered)")))
+			{
+				return;
+			}
 		}
-		if (!AnomalyStuckMipWindow::RejudgeOnRegistration(false, AC->IsRegistered()))
+	}
+	else if (HoldSpawnedActors.Num() > 0)
+	{
+		TArray<TWeakObjectPtr<AActor>> Spawned = MoveTemp(HoldSpawnedActors);
+		HoldSpawnedActors.Reset();
+		for (const TWeakObjectPtr<AActor>& WeakActor : Spawned)
 		{
-			continue;
-		}
-		HoldUnregisteredWatch.RemoveAtSwap(i);
-		++GStuckMipStats.HoldMonitorRegistrationRejudges;
-		if (ConsiderHoldUser(AC, Loaded, TEXT("registered mid-hold (a material set while it was unregistered)")))
-		{
-			return;
+			AActor* Actor = WeakActor.Get();
+			if (!Actor)
+			{
+				continue;
+			}
+			TInlineComponentArray<UActorComponent*> Comps;
+			Actor->GetComponents(Comps);
+			for (UActorComponent* AC : Comps)
+			{
+				if (AC && ConsiderHoldUser(AC, Loaded, TEXT("actor spawned mid-hold")))
+				{
+					return;
+				}
+			}
 		}
 	}
 	TArray<TWeakObjectPtr<UActorComponent>> Dirty;

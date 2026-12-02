@@ -13,6 +13,7 @@
 #include "Anomalies/TexCorruptPure.h"
 #include "AnomalyInstallState.h"
 #include "AnomalyDefaults.h"
+#include "AnomalyBenchGate.h"
 #include "AnomalyEngineCompat.h"
 
 #include "AnomalyAutoInjectorSubsystem.h"
@@ -950,7 +951,10 @@ bool FAnomaly_TexCorrupt::Apply(UWorld* World, const TArray<FString>& Args)
 		}
 	}
 
-	GatherCollateral(World);
+	if (AnomalyBenchGate::IsEnabled())
+	{
+		GatherCollateral(World);
+	}
 
 #if !UE_BUILD_SHIPPING
 	if (NoApply == 2)

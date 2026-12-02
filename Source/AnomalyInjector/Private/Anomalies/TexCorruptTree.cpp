@@ -18,6 +18,7 @@
 #include "AnomalyStuckMipStats.h"
 #include "AnomalyViewport.h"
 #include "AnomalyDefaults.h"
+#include "AnomalyBenchGate.h"
 #include "AnomalyEngineCompat.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/MeshComponent.h"
@@ -1344,6 +1345,29 @@ namespace AnomalyTexCorrupt
 			RefuseEvent(Why::PartialFootprint, FString::Printf(TEXT("%d/%d:%s"), Out.SlotsQualified, Out.Slots.Num(), *FirstReason),
 				TEXT("V1P"));
 			if (!bAll) { return; }
+		}
+
+		if (!AnomalyBenchGate::IsEnabled())
+		{
+			constexpr int32 MaxNormalRtDim = 1024;
+			for (FSlot& S : Out.Slots)
+			{
+				if (!S.IsSelected())
+				{
+					continue;
+				}
+				for (FBinding& B : S.Bindings)
+				{
+					if (!B.bRequired || !B.IsTransformable() || !B.Tex2D)
+					{
+						continue;
+					}
+					while (B.CopyDrop + 1 < B.M && FMath::Max(B.W >> B.CopyDrop, B.H >> B.CopyDrop) > MaxNormalRtDim)
+					{
+						++B.CopyDrop;
+					}
+				}
+			}
 		}
 
 		ComputeRequirement(Out);

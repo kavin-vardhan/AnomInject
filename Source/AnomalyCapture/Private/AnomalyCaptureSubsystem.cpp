@@ -1167,6 +1167,7 @@ void UAnomalyCaptureSubsystem::Tick(float DeltaTime)
 		if (!bTexCorruptWarmBegun)
 		{
 			bTexCorruptWarmBegun = true;
+			AnomalyStuckMip::WarmWorldTextureCache(GetWorld());
 			TexCorruptWarmDraws = AnomalyTexCorrupt::BeginWarmDraw(GetWorld());
 			TexCorruptUniformKicked = AnomalyTexCorrupt::KickUniformMeasurements(GetWorld(), bTargetedMode ? TargetActorName : FString());
 			TexCorruptUniformWaitFrames = 0;
@@ -9529,6 +9530,7 @@ void UAnomalyCaptureSubsystem::FinishRun(bool bLogLine)
 		Auto->RevertAllLiveFires();
 	}
 	AnomalyTexCorrupt::EndWarmDraw();
+	AnomalyStuckMip::ResetWorldTextureCache();
 	AnomalyTexCorrupt::RestoreBenchAssetSlotMid(TEXT("run end"));
 
 	const bool bWroteSession = bRunBegun;
