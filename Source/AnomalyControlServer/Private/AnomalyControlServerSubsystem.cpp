@@ -116,7 +116,33 @@ void UAnomalyControlServerSubsystem::Initialize(FSubsystemCollectionBase& Collec
 {
 	Super::Initialize(Collection);
 #if ANOMALY_CONTROL_SERVER
-	UE_LOG(LogAnomalyServer, Log, TEXT("AnomalyControlServer subsystem initialized (listener dormant — use IAI.Server.Start)."));
+	UWorld* W = GetWorld();
+	const bool bGameWorld = W && W->WorldType == EWorldType::Game && W->GetNetMode() != NM_DedicatedServer && !IsRunningCommandlet();
+	bool bAutoStart = bGameWorld;
+	AutoStartPort = DefaultControlPort;
+	if (GConfig)
+	{
+		bool bIniAuto = bAutoStart;
+		if (GConfig->GetBool(TEXT("AnomalyControlServer"), TEXT("bAutoStart"), bIniAuto, GGameIni))
+		{
+			bAutoStart = bIniAuto;
+		}
+		int32 IniPort = DefaultControlPort;
+		if (GConfig->GetInt(TEXT("AnomalyControlServer"), TEXT("Port"), IniPort, GGameIni) && IniPort > 0)
+		{
+			AutoStartPort = IniPort;
+		}
+	}
+	if (bAutoStart)
+	{
+		bPendingAutoStart = true;
+		NextAutoStartAttempt = 0.0;
+		UE_LOG(LogAnomalyServer, Log, TEXT("AnomalyControlServer subsystem initialized (auto-start scheduled on port %d)."), AutoStartPort);
+	}
+	else
+	{
+		UE_LOG(LogAnomalyServer, Log, TEXT("AnomalyControlServer subsystem initialized (listener dormant — use IAI.Server.Start)."));
+	}
 #else
 	UE_LOG(LogAnomalyServer, Log, TEXT("AnomalyControlServer subsystem initialized (compiled out: ANOMALY_CONTROL_SERVER=0)."));
 #endif
@@ -159,6 +185,7 @@ bool UAnomalyControlServerSubsystem::StartListening(int32 InPort)
     }
 
 	bListening = true;
+	bPendingAutoStart = false;
 	Transport->LastSnapshotTime = 0.0;
 	Transport->LastFrameTime = 0.0;
 	Transport->FrameCounter = 0;
@@ -190,6 +217,7 @@ void UAnomalyControlServerSubsystem::StopListening()
 	}
 #endif
 	bListening = false;
+	bPendingAutoStart = false;
 }
 
 void UAnomalyControlServerSubsystem::LogStatus() const
@@ -221,6 +249,23 @@ void UAnomalyControlServerSubsystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 #if ANOMALY_CONTROL_SERVER
+	if (!bListening && bPendingAutoStart)
+	{
+		UWorld* W = GetWorld();
+		const double Now = FPlatformTime::Seconds();
+		if (W && W->GetGameViewport() && Now >= NextAutoStartAttempt)
+		{
+			if (StartListening(AutoStartPort))
+			{
+				bPendingAutoStart = false;
+			}
+			else
+			{
+				NextAutoStartAttempt = Now + 1.0;
+			}
+		}
+		return;
+	}
 	if (!bListening || !Transport->Server.IsValid())
 	{
 		return;

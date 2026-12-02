@@ -2046,6 +2046,76 @@ namespace AnomalyDefaults
 		const int32 Idx = FMath::Clamp((int32)Setting, 0, (int32)ELodTriggerSetting::Num - 1);
 		return FString::Printf(TEXT("%d(%s)"), GetLodTriggerSetting(Setting), GLodOverrideFlags425[Idx] ? TEXT("console") : TEXT("default"));
 	}
+
+	const TCHAR* DisabledAnomaliesKey()
+	{
+		return TEXT("DisabledAnomalies");
+	}
+
+	const TArray<FName>& GetDisabledAnomalies()
+	{
+		static bool bResolved = false;
+		static TArray<FName> Ids;
+		if (bResolved)
+		{
+			return Ids;
+		}
+		bResolved = true;
+		TArray<FString> Raw;
+		if (GConfig)
+		{
+			GConfig->GetArray(SectionName(), DisabledAnomaliesKey(), Raw, GGameIni);
+			if (Raw.Num() == 0)
+			{
+				FString Single;
+				if (GConfig->GetString(SectionName(), DisabledAnomaliesKey(), Single, GGameIni))
+				{
+					Raw.Add(Single);
+				}
+			}
+		}
+		for (const FString& Entry : Raw)
+		{
+			TArray<FString> Parts;
+			Entry.ParseIntoArray(Parts, TEXT(","), true);
+			for (FString Part : Parts)
+			{
+				Part.TrimStartAndEndInline();
+				if (!Part.IsEmpty())
+				{
+					Ids.AddUnique(FName(*Part));
+				}
+			}
+		}
+		if (Ids.Num() > 0)
+		{
+			UE_LOG(LogAnomaly, Log,
+				TEXT("AnomalyInjector: disabled anomalies = %s, from DefaultGame.ini [%s] %s."),
+				*DescribeDisabledAnomalies(), SectionName(), DisabledAnomaliesKey());
+		}
+		return Ids;
+	}
+
+	bool IsAnomalyDisabled(FName Id)
+	{
+		return GetDisabledAnomalies().Contains(Id);
+	}
+
+	FString DescribeDisabledAnomalies()
+	{
+		const TArray<FName>& Ids = GetDisabledAnomalies();
+		if (Ids.Num() == 0)
+		{
+			return FString(TEXT("none"));
+		}
+		TArray<FString> Names;
+		Names.Reserve(Ids.Num());
+		for (const FName& Id : Ids)
+		{
+			Names.Add(Id.ToString());
+		}
+		return FString::Join(Names, TEXT(","));
+	}
 }
 
 namespace

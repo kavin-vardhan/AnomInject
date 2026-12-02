@@ -169,4 +169,8 @@ namespace AnomalyDefaults
 	ANOMALYINJECTOR_API bool SetLodTriggerSettingOverride(ELodTriggerSetting Setting, int32 Value);
 	ANOMALYINJECTOR_API void ClearLodTriggerSettingOverride(ELodTriggerSetting Setting);
 	ANOMALYINJECTOR_API FString DescribeLodTriggerSetting(ELodTriggerSetting Setting);
+	ANOMALYINJECTOR_API const TCHAR* DisabledAnomaliesKey();
+	ANOMALYINJECTOR_API const TArray<FName>& GetDisabledAnomalies();
+	ANOMALYINJECTOR_API bool IsAnomalyDisabled(FName Id);
+	ANOMALYINJECTOR_API FString DescribeDisabledAnomalies();
 }

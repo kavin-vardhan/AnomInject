@@ -52,4 +52,7 @@ private:
 	static constexpr double AuthTimeoutSeconds = 5.0;
 
 	bool bListening = false;
+	bool bPendingAutoStart = false;
+	int32 AutoStartPort = 8077;
+	double NextAutoStartAttempt = 0.0;
 };

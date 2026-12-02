@@ -275,7 +275,7 @@ namespace AnomalyTerrainRule
 		return bTerrain ? TerrainBlinkSubtype() : DefaultBlinkSubtype();
 	}
 
-	static constexpr float TerrainCeilingCompiledPct = 25.0f;
+	static constexpr float TerrainCeilingCompiledPct = 40.0f;
 	static constexpr float TerrainCeilingMinPct = 0.0f;
 	static constexpr float TerrainCeilingMaxPct = 100.0f;
 

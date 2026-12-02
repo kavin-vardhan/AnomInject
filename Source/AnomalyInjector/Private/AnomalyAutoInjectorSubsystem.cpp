@@ -140,6 +140,7 @@ void UAnomalyAutoInjectorSubsystem::Initialize(FSubsystemCollectionBase& Collect
 #if ANOMALY_ENGINE_425
 		if (!AnomalyCompat::SupportsAnomaly(Id)) { continue; }
 #endif
+		if (AnomalyDefaults::IsAnomalyDisabled(Id)) { continue; }
 		EnabledIds.Add(Id);
 	}
 
@@ -1009,6 +1010,7 @@ TArray<FString> UAnomalyAutoInjectorSubsystem::GetPoolIds() const
 #if ANOMALY_ENGINE_425
 		if (!AnomalyCompat::SupportsAnomaly(Id)) { continue; }
 #endif
+		if (AnomalyDefaults::IsAnomalyDisabled(Id)) { continue; }
 		Ids.Add(Id.ToString());
 	}
 	return Ids;
@@ -1023,6 +1025,11 @@ bool UAnomalyAutoInjectorSubsystem::SetAnomalyEnabled(FName Id, bool bInEnabled)
 		return false;
 	}
 #endif
+	if (AnomalyDefaults::IsAnomalyDisabled(Id))
+	{
+		UE_LOG(LogAnomaly, Warning, TEXT("IAI.Auto.Pool: '%s' is disabled by config for this game."), *Id.ToString());
+		return false;
+	}
 	bool bInPool = false;
 	for (const FName& PoolId : GAutoPool)
 	{
@@ -1058,6 +1065,7 @@ void UAnomalyAutoInjectorSubsystem::SetAllAnomaliesEnabled(bool bInEnabled)
 #if ANOMALY_ENGINE_425
 		if (!AnomalyCompat::SupportsAnomaly(Id)) { continue; }
 #endif
+		if (AnomalyDefaults::IsAnomalyDisabled(Id)) { continue; }
 		EnabledIds.Add(Id);
 		}
 	}
@@ -1106,7 +1114,7 @@ TArray<FString> UAnomalyAutoInjectorSubsystem::GetEnabledIds() const
 	TArray<FString> Result;
 	for (const FName& Id : GAutoPool)
 	{
-		if (EnabledIds.Contains(Id))
+		if (!AnomalyDefaults::IsAnomalyDisabled(Id) && EnabledIds.Contains(Id))
 		{
 			Result.Add(Id.ToString());
 		}
@@ -1116,7 +1124,7 @@ TArray<FString> UAnomalyAutoInjectorSubsystem::GetEnabledIds() const
 
 bool UAnomalyAutoInjectorSubsystem::IsAnomalyEnabled(FName Id) const
 {
-	return EnabledIds.Contains(Id);
+	return !AnomalyDefaults::IsAnomalyDisabled(Id) && EnabledIds.Contains(Id);
 }
 
 TArray<FString> UAnomalyAutoInjectorSubsystem::GetLiveFireSummaries() const

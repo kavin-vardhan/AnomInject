@@ -269,6 +269,12 @@ void UAnomalyInjectorSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 #if ANOMALY_ENGINE_425
 		if (!AnomalyCompat::SupportsAnomaly(Id)) { return; }
 #endif
+		if (AnomalyDefaults::IsAnomalyDisabled(Id))
+		{
+			UE_LOG(LogAnomaly, Log, TEXT("AnomalyInjector: '%s' disabled by config (%s); omitted from catalog and auto-pool."),
+				*Id.ToString(), *AnomalyDefaults::DescribeDisabledAnomalies());
+			return;
+		}
 		Anomalies.Add(Id, MoveTemp(Anomaly));
 	};
 	Register(MakeUnique<FAnomaly_MissingObject>());
